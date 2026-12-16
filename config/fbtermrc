@@ -1,0 +1,12 @@
+font-names=Noto Sans Mono CJK KR,monospace
+font-size=20
+font-width=10
+color-foreground=7
+color-background=0
+history-lines=1000
+text-encodings=
+cursor-shape=0
+cursor-interval=500
+word-chars=._-
+screen-rotate=0
+input-method=

@@ -1,0 +1,9 @@
+#!/bin/sh
+printf '\033[2J\033[H'
+dir=$HOME/.config/tty-ko
+fep=$dir/current/uim/bin/uim-fep
+if [ -x "$fep" ] && [ -r "$dir/keys.scm" ]; then
+    LIBUIM_USER_SCM_FILE="$dir/keys.scm" "$fep" -u byeoru -s lastline && exit 0
+fi
+echo 'Byeoru unavailable. Starting Bash without uim-fep.' >&2
+exec /bin/bash -i
