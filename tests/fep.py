@@ -1,0 +1,101 @@
+"""Check SGR and X10 mouse reports during Hangul composition in a PTY."""
+
+import fcntl
+import os
+import pathlib
+import pty
+import select
+import struct
+import sys
+import tempfile
+import termios
+import time
+
+CHILD = """
+import os, sys, tty
+tty.setraw(0)
+with open(sys.argv[1], 'ab', buffering=0) as output:
+    print('READY', flush=True)
+    while True:
+        data = os.read(0, 4096)
+        if not data:
+            break
+        output.write(data)
+"""
+
+
+def check(binary, tmp):
+    keys = tmp / 'keys.scm'
+    keys.write_text('(define-key byeoru-on-key? \'("<Control> "))\n'
+                    '(define-key byeoru-latin-key? \'("<Control> "))\n')
+    output = tmp / 'output'
+    output.touch()
+    pid, fd = pty.fork()
+    if not pid:
+        for name in ('UIM_FEP_PID', 'LIBUIM_VANILLA', 'STY', 'WINDOW'):
+            os.environ.pop(name, None)
+        os.environ.update(TERM='linux', LC_ALL='C.UTF-8', LIBUIM_USER_SCM_FILE=str(keys))
+        fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack('HHHH', 30, 160, 0, 0))
+        os.execl(binary, binary, '-u', 'byeoru', '-e', sys.executable, '-c',
+                 CHILD, str(output))
+
+    queries = 0
+    display = bytearray()
+
+    def pump(seconds, ready=False):
+        nonlocal queries
+        deadline = time.monotonic() + seconds
+        while True:
+            left = deadline - time.monotonic()
+            if left <= 0 or not select.select([fd], [], [], left)[0]:
+                return
+            display.extend(os.read(fd, 8192))
+            # Emulate terminal cursor position replies.
+            while display.count(b'\033[6n') > queries:
+                os.write(fd, b'\033[2;2R' if queries in (1, 2) else b'\033[1;1R')
+                queries += 1
+            if ready and b'READY' in display:
+                return
+
+    def send(data, delay=0.05):
+        os.write(fd, data)
+        pump(delay)
+
+    def expect(data):
+        deadline = time.monotonic() + 1
+        while len(output.read_bytes()) < len(data) and time.monotonic() < deadline:
+            pump(0.02)
+        assert output.read_bytes() == data, (data, output.read_bytes())
+
+    try:
+        pump(5, ready=True)
+        assert b'READY' in display, display[-200:]
+        move = b'\033[<35;89;17M'
+        wheel = b'\033[<65;144;30M'
+        click = b'\033[<0;7;1M\033[<0;7;1m'
+        legacy = b'\033[M !!'
+        send(move)
+        expected = move
+        for event in (wheel, click, legacy, move * 20):
+            send(b'\0')
+            send(b'gks')
+            send(event)
+            send(b'rmf')
+            send(b'\0')
+            expected += event + '한글'.encode()
+            expect(expected)
+        send(b'\0')
+        send(b'gk' + move + b's')
+        send(wheel[:5], 0.003)
+        send(wheel[5:])
+        send(b'\0')
+        expected += move + wheel + '한'.encode()
+        expect(expected)
+    finally:
+        os.close(fd)
+        os.waitpid(pid, 0)
+
+
+if __name__ == '__main__':
+    with tempfile.TemporaryDirectory() as directory:
+        check(sys.argv[1], pathlib.Path(directory))

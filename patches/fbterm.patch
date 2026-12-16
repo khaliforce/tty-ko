@@ -1,0 +1,534 @@
+diff --git a/src/fbshell.cpp b/src/fbshell.cpp
+index bce28c7..d8fef04 100644
+--- a/src/fbshell.cpp
++++ b/src/fbshell.cpp
+@@ -440,7 +440,7 @@ void FbShell::updateCursor()
+ 
+ 		CharAttr attr = mCursor.attr;
+ 		if (mCursor.showed) {
+-			u8 temp = attr.fcolor;
++			u32 temp = attr.fcolor;
+ 			attr.fcolor = attr.bcolor;
+ 			attr.bcolor = temp;
+ 		}
+@@ -696,15 +696,15 @@ void FbShell::expose(u16 x, u16 y, u16 w, u16 h)
+ 
+ void FbShell::adjustCharAttr(CharAttr &attr)
+ {
+-	if (attr.italic) attr.fcolor = 2; // green
+-	else if (attr.underline) attr.fcolor = 6; // cyan
+-	else if (attr.intensity == 0) attr.fcolor = 8; // gray
++	if (attr.fcolor < 8 && attr.italic) attr.fcolor = 2; // green
++	else if (attr.fcolor < 8 && attr.underline) attr.fcolor = 6; // cyan
++	else if (attr.fcolor < 8 && attr.intensity == 0) attr.fcolor = 8; // gray
+ 
+ 	if (attr.blink && attr.bcolor < 8) attr.bcolor ^= 8;
+ 	if (attr.intensity == 2 && attr.fcolor < 8) attr.fcolor ^= 8;
+ 
+ 	if (attr.reverse) {
+-		u16 temp = attr.bcolor;
++		u32 temp = attr.bcolor;
+ 		attr.bcolor = attr.fcolor;
+ 		attr.fcolor = temp;
+ 
+diff --git a/src/input.cpp b/src/input.cpp
+index f6ab87b..b33e3ab 100644
+--- a/src/input.cpp
++++ b/src/input.cpp
+@@ -99,73 +99,28 @@ void TtyInput::switchVc(bool enter)
+ 
+ void TtyInput::setupSysKey(bool restore)
+ {
+-	#define T_SHIFT (1 << KG_SHIFT)
+-	#define T_CTRL (1 << KG_CTRL)
+-	#define T_CTRL_ALT ((1 << KG_CTRL) + (1 << KG_ALT))
+-
+-	static bool syskey_saved = false;
+-	static struct KeyEntry {
+-		u8 table;
+-		u8 keycode;
+-		u16 new_val;
+-		u16 old_val;
+-	} sysKeyTable[] = {
+-		{T_SHIFT,    KEY_PAGEUP,   SHIFT_PAGEUP},
+-		{T_SHIFT,    KEY_PAGEDOWN, SHIFT_PAGEDOWN},
+-		{T_SHIFT,    KEY_LEFT,	   SHIFT_LEFT},
+-		{T_SHIFT,    KEY_RIGHT,    SHIFT_RIGHT},
+-		{T_CTRL,     KEY_SPACE,    CTRL_SPACE},
+-		{T_CTRL_ALT, KEY_1,        CTRL_ALT_1},
+-		{T_CTRL_ALT, KEY_2,        CTRL_ALT_2},
+-		{T_CTRL_ALT, KEY_3,        CTRL_ALT_3},
+-		{T_CTRL_ALT, KEY_4,        CTRL_ALT_4},
+-		{T_CTRL_ALT, KEY_5,        CTRL_ALT_5},
+-		{T_CTRL_ALT, KEY_6,        CTRL_ALT_6},
+-		{T_CTRL_ALT, KEY_7,        CTRL_ALT_7},
+-		{T_CTRL_ALT, KEY_8,	       CTRL_ALT_8},
+-		{T_CTRL_ALT, KEY_9,        CTRL_ALT_9},
+-		{T_CTRL_ALT, KEY_0,        CTRL_ALT_0},
+-		{T_CTRL_ALT, KEY_C,        CTRL_ALT_C},
+-		{T_CTRL_ALT, KEY_D,        CTRL_ALT_D},
+-		{T_CTRL_ALT, KEY_E,        CTRL_ALT_E},
+-		{T_CTRL_ALT, KEY_F1,       CTRL_ALT_F1},
+-		{T_CTRL_ALT, KEY_F2,       CTRL_ALT_F2},
+-		{T_CTRL_ALT, KEY_F3,       CTRL_ALT_F3},
+-		{T_CTRL_ALT, KEY_F4,       CTRL_ALT_F4},
+-		{T_CTRL_ALT, KEY_F5,       CTRL_ALT_F5},
+-		{T_CTRL_ALT, KEY_F6,       CTRL_ALT_F6},
+-		{T_CTRL_ALT, KEY_K,       CTRL_ALT_K},
+-	};
+-
+-	if (!syskey_saved && restore) return;
+-
+-	seteuid(0);
+-
+-	s8 imapp[128];
+-	Config::instance()->getOption("input-method", imapp, sizeof(imapp));
+-
+-	for (u32 i = 0; i < sizeof(sysKeyTable) / sizeof(KeyEntry); i++) {
+-		if (!imapp[0]
+-				&& (sysKeyTable[i].new_val == CTRL_SPACE
+-					|| sysKeyTable[i].new_val == CTRL_ALT_K)) continue;
+-
+-		kbentry entry;
+-		entry.kb_table = sysKeyTable[i].table;
+-		entry.kb_index = sysKeyTable[i].keycode;
+-
+-		if (!syskey_saved) {
+-			ioctl(STDIN_FILENO, KDGKBENT, &entry);
+-			sysKeyTable[i].old_val = entry.kb_value;
++	// Map Hangul and Right Alt to Ctrl+Space only on the active console.
++	static const u8 keys[] = {KEY_RIGHTALT, KEY_HANGEUL};
++	static u16 saved[2];
++	static bool changed[2] = {};
++	for (u32 i = 0; i < sizeof(keys); ++i) {
++		if (restore != changed[i]) continue;
++		kbentry entry = {0, keys[i], 0};
++		if (ioctl(STDIN_FILENO, KDGKBENT, &entry) < 0) continue;
++		if (!restore) {
++			saved[i] = entry.kb_value;
++			entry.kb_value = K(KT_LATIN, 0);
++		} else {
++			if (entry.kb_value != K(KT_LATIN, 0)) {
++				changed[i] = false;
++				continue;
++			}
++			entry.kb_value = saved[i];
+ 		}
+-
+-		entry.kb_value = (restore ? sysKeyTable[i].old_val : sysKeyTable[i].new_val);
+-		s32 ret = ioctl(STDIN_FILENO, KDSKBENT, &entry); //should have perm CAP_SYS_TTY_CONFIG
+-		if (!keymapFailure && ret == -1) keymapFailure = true;
++		if (ioctl(STDIN_FILENO, KDSKBENT, &entry) == 0)
++			changed[i] = !restore;
++		else keymapFailure = true;
+ 	}
+-
+-	if (!syskey_saved && !restore) syskey_saved = true;
+-
+-	seteuid(getuid());
+ }
+ 
+ void TtyInput::readyRead(s8 *buf, u32 len)
+diff --git a/src/lib/shell.cpp b/src/lib/shell.cpp
+index 657c4a4..3336d50 100644
+--- a/src/lib/shell.cpp
++++ b/src/lib/shell.cpp
+@@ -152,6 +152,24 @@ void Shell::mouseInput(u16 x, u16 y, s32 type, s32 buttons)
+ 
+ 	if (rtype == MouseNone) return;
+ 
++	// SGR mouse reports use one-based coordinates and a lowercase 'm' for releases.
++	if (rtype == MouseX11 && mouseSgr()) {
++		int code = (btn & LeftButton) ? 0 : (btn & MidButton) ? 1 : (btn & RightButton) ? 2 : 3;
++		if (type == Move) {
++			if (!mouseMotion() || (code == 3 && mouseMotion() != 3)) return;
++			code |= 32;
++		} else if (type == Wheel) {
++			code = (btn & WheelDown) ? 65 : 64;
++		} else if (code == 3) return;
++		if (modifies & ShiftButton) code |= 4;
++		if (modifies & AltButton) code |= 8;
++		if (modifies & ControlButton) code |= 16;
++		s8 report[48];
++		snprintf(report, sizeof(report), "\033[<%d;%d;%d%c", code, x + 1, y + 1, type == Release ? 'm' : 'M');
++		sendBack(report);
++		return;
++	}
++
+ 	s32 val = -1;
+ 
+ 	switch (type) {
+diff --git a/src/lib/vterm.cpp b/src/lib/vterm.cpp
+index 3a5dcc7..e6f4147 100644
+--- a/src/lib/vterm.cpp
++++ b/src/lib/vterm.cpp
+@@ -132,6 +132,7 @@ void VTerm::reset()
+ {
+ 	utf8 = true;
+ 	utf8_count = 0;
++	skip_osc = false;
+ 	g0_is_active = true;
+ 	g0_charset = Lat1Map;
+ 	g1_charset = GrafMap;
+@@ -300,6 +301,19 @@ void VTerm::input(const u8 *buf, u32 count)
+ 		count--;
+ 		rescan = 0;
+ 
++		// Skip OSC payloads so titles, hyperlinks and color queries stay off screen.
++		if (skip_osc) {
++			if (c == 7 || c == 24 || c == 26 || c == 27) {
++				skip_osc = false;
++				esc_state = c == 27 ? ESesc : ESnormal;
++			}
++			continue;
++		}
++		if (esc_state == ESnonstd && !palette_mode && c >= '0' && c <= '9') {
++			skip_osc = true;
++			continue;
++		}
++
+ 		/* Do no translation at all in control states */
+ 		if (esc_state != ESnormal) {
+ 			tc = c;
+diff --git a/src/lib/vterm.h b/src/lib/vterm.h
+index 32ffd2a..7881730 100644
+--- a/src/lib/vterm.h
++++ b/src/lib/vterm.h
+@@ -35,8 +35,8 @@ public:
+ 				|| italic != a.italic || underline != a.underline || blink != a.blink || reverse != a.reverse;
+ 		}
+ 
+-		u16 fcolor : 8;
+-		u16 bcolor : 8;
++		u32 fcolor;
++		u32 bcolor;
+ 		u16 intensity : 2; // 0 = half-bright, 1 = normal, 2 = bold
+ 		u16 italic : 1;
+ 		u16 underline : 1;
+@@ -79,6 +79,8 @@ public:
+ 	u16 h() { return height; }
+ 	void historyDisplay(bool absolute, s32 num);
+ 	u16 mode(ModeType type);
++	bool mouseSgr() const { return mode_flags.mouse_sgr; }
++	u16 mouseMotion() const { return mode_flags.mouse_motion; }
+ 	void resize(u16 w, u16 h);
+ 	void input(const u8 *buf, u32 count);
+ 	void expose(u16 x, u16 y, u16 w, u16 h);
+@@ -252,6 +254,8 @@ private:
+ 		u16 autorepeat_key : 1;
+ 		u16 cursorkey_esco : 1;
+ 		u16 mouse_report : 2;
++		u16 mouse_sgr : 1;
++		u16 mouse_motion : 2;
+ 		u16 cursor_shape : 3;
+ 	} mode_flags;
+ 
+@@ -259,13 +263,13 @@ private:
+ 	CharAttr char_attr, s_char_attr;
+ 
+ 	static CharAttr default_char_attr;
+-	u8 cur_fcolor, cur_bcolor;
++	u32 cur_fcolor, cur_bcolor;
+ 	s8 cur_underline_color, cur_halfbright_color;
+ 
+ 	// action parameters
+ 	#define NPAR 16
+ 	u16 npar, param[NPAR];
+-	bool q_mode, palette_mode;
++	bool q_mode, palette_mode, skip_osc;
+ 
+ 	//history
+ 	static u16 history_lines;
+diff --git a/src/lib/vterm_action.cpp b/src/lib/vterm_action.cpp
+index c1cbe05..547565e 100644
+--- a/src/lib/vterm_action.cpp
++++ b/src/lib/vterm_action.cpp
+@@ -441,7 +441,13 @@ void VTerm::enable_mode(bool enable)
+ 		mode_flags.cursor_visible = enable;
+ 		modeChanged(CursorVisible);
+ 		break;
++	case 2006 :
++		mode_flags.mouse_sgr = enable;
++		break;
++	case 2002 :
++	case 2003 :
+ 	case 2000 :
++		mode_flags.mouse_motion = enable && param[0] != 1000 ? param[0] - 1000 : 0;
+ 		mode_flags.mouse_report = (enable ? MouseX11 : MouseNone);
+ 		modeChanged(MouseReport);
+ 		break;
+@@ -519,10 +525,32 @@ void VTerm::set_display_attr()
+ 		case 30 ... 37:
+ 			char_attr.fcolor = param[n] % 10;
+ 			break;
++		case 90 ... 97:
++			char_attr.fcolor = param[n] - 90 + 8;
++			break;
++		case 100 ... 107:
++			char_attr.bcolor = param[n] - 100 + 8;
++			break;
+ 		case 38:
+-			char_attr.fcolor = cur_fcolor;
+-			char_attr.underline = true;
++		case 48: {
++			// Bit 24 distinguishes direct RGB colors from palette indices.
++			bool fg = param[n] == 38;
++			u32 color;
++			if (n < npar && param[n+1] == 5) {
++				if (n + 2 > npar) return;
++				n += 2;
++				if (param[n] > 255) break;
++				color = param[n];
++			} else if (n < npar && param[n+1] == 2) {
++				if (n + 4 > npar) return;
++				n += 4;
++				if (param[n-2] > 255 || param[n-1] > 255 || param[n] > 255) break;
++				color = 0x1000000u | (param[n-2] << 16) | (param[n-1] << 8) | param[n];
++			} else break;
++			if (fg) char_attr.fcolor = color;
++			else char_attr.bcolor = color;
+ 			break;
++		}
+ 		case 39:
+ 			char_attr.fcolor = cur_fcolor;
+ 			char_attr.underline = false;
+diff --git a/src/mouse.cpp b/src/mouse.cpp
+index 0435dd9..1739aeb 100644
+--- a/src/mouse.cpp
++++ b/src/mouse.cpp
+@@ -133,7 +133,7 @@ void Mouse::readyRead(s8 *buf, u32 len)
+ 		if (newy < 0) newy = 0;
+ 		if (newx >= maxx) newx = maxx - 1;
+ 		if (newy >= maxy) newy = maxy - 1;
+-		if (newx == x && newy == y && !(buttons & MouseButtonMask)) continue;
++		if (type == Move && newx == x && newy == y) continue;
+ 
+ 		shell->mouseInput(newx, newy, type, buttons);
+ 		x = newx;
+diff --git a/src/screen.cpp b/src/screen.cpp
+index 4da2453..5adbfe5 100644
+--- a/src/screen.cpp
++++ b/src/screen.cpp
+@@ -197,7 +197,7 @@ void Screen::eraseMargin(bool top, u16 h)
+ 	}
+ }
+ 
+-void Screen::drawText(u32 x, u32 y, u8 fc, u8 bc, u16 num, u16 *text, bool *dw)
++void Screen::drawText(u32 x, u32 y, u32 fc, u32 bc, u16 num, u16 *text, bool *dw)
+ {
+ 	u32 startx, fw = FW(1);
+ 
+@@ -240,7 +240,7 @@ void Screen::drawText(u32 x, u32 y, u8 fc, u8 bc, u16 num, u16 *text, bool *dw)
+ 	}
+ }
+ 
+-void Screen::drawGlyphs(u32 x, u32 y, u8 fc, u8 bc, u16 num, u16 *text, bool *dw)
++void Screen::drawGlyphs(u32 x, u32 y, u32 fc, u32 bc, u16 num, u16 *text, bool *dw)
+ {
+ 	for (; num--; text++, dw++) {
+ 		drawGlyph(x, y, fc, bc, *text, *dw);
+@@ -254,7 +254,7 @@ void Screen::adjustOffset(u32 &x, u32 &y)
+ 	else y += mOffsetCur;
+ }
+ 
+-void Screen::fillRect(u32 x, u32 y, u32 w, u32 h, u8 color)
++void Screen::fillRect(u32 x, u32 y, u32 w, u32 h, u32 color)
+ {
+ 	if (x >= mWidth || y >= mHeight || !w || !h) return;
+ 	if (x + w > mWidth) w = mWidth - x;
+@@ -269,7 +269,7 @@ void Screen::fillRect(u32 x, u32 y, u32 w, u32 h, u8 color)
+ 	}
+ }
+ 
+-void Screen::drawGlyph(u32 x, u32 y, u8 fc, u8 bc, u16 code, bool dw)
++void Screen::drawGlyph(u32 x, u32 y, u32 fc, u32 bc, u16 code, bool dw)
+ {
+ 	if (x >= mWidth || y >= mHeight) return;
+ 
+diff --git a/src/screen.h b/src/screen.h
+index 136d1e2..3181aca 100644
+--- a/src/screen.h
++++ b/src/screen.h
+@@ -45,8 +45,8 @@ public :
+ 	void rotateRect(u32 &x, u32 &y, u32 &w, u32 &h);
+ 	void rotatePoint(u32 w, u32 h, u32 &x, u32 &y);
+ 
+-	void drawText(u32 x, u32 y, u8 fc, u8 bc, u16 num, u16 *text, bool *dw);
+-	void fillRect(u32 x, u32 y, u32 w, u32 h, u8 color);
++	void drawText(u32 x, u32 y, u32 fc, u32 bc, u16 num, u16 *text, bool *dw);
++	void fillRect(u32 x, u32 y, u32 w, u32 h, u32 color);
+ 
+ 	bool move(u16 scol, u16 srow, u16 dcol, u16 drow, u16 w, u16 h);
+ 	void setPalette(const Color *palette);
+@@ -77,26 +77,26 @@ private:
+ 	virtual const s8 *drvId() = 0;
+ 
+ 	void eraseMargin(bool top, u16 h);
+-	void drawGlyphs(u32 x, u32 y, u8 fc, u8 bc, u16 num, u16 *text, bool *dw);
+-	void drawGlyph(u32 x, u32 y, u8 fc, u8 bc, u16 code, bool dw);
++	void drawGlyphs(u32 x, u32 y, u32 fc, u32 bc, u16 num, u16 *text, bool *dw);
++	void drawGlyph(u32 x, u32 y, u32 fc, u32 bc, u16 code, bool dw);
+ 	void adjustOffset(u32 &x, u32 &y);
+ 
+ 	void initFillDraw();
+ 	void endFillDraw();
+ 
+-	void fillX(u32 x, u32 y, u32 w, u8 color);
+-	void fillXBg(u32 x, u32 y, u32 w, u8 color);
+-	void draw8(u32 x, u32 y, u32 w, u8 fc, u8 bc, u8 *pixmap);
+-	void draw15(u32 x, u32 y, u32 w, u8 fc, u8 bc, u8 *pixmap);
+-	void draw16(u32 x, u32 y, u32 w, u8 fc, u8 bc, u8 *pixmap);
+-	void draw32(u32 x, u32 y, u32 w, u8 fc, u8 bc, u8 *pixmap);
+-	void draw8Bg(u32 x, u32 y, u32 w, u8 fc, u8 bc, u8 *pixmap);
+-	void draw15Bg(u32 x, u32 y, u32 w, u8 fc, u8 bc, u8 *pixmap);
+-	void draw16Bg(u32 x, u32 y, u32 w, u8 fc, u8 bc, u8 *pixmap);
+-	void draw32Bg(u32 x, u32 y, u32 w, u8 fc, u8 bc, u8 *pixmap);
+-
+-	typedef void (Screen::*fillFun)(u32 x, u32 y, u32 w, u8 color);
+-	typedef void (Screen::*drawFun)(u32 x, u32 y, u32 w, u8 fc, u8 bc, u8 *pixmap);
++	void fillX(u32 x, u32 y, u32 w, u32 color);
++	void fillXBg(u32 x, u32 y, u32 w, u32 color);
++	void draw8(u32 x, u32 y, u32 w, u32 fc, u32 bc, u8 *pixmap);
++	void draw15(u32 x, u32 y, u32 w, u32 fc, u32 bc, u8 *pixmap);
++	void draw16(u32 x, u32 y, u32 w, u32 fc, u32 bc, u8 *pixmap);
++	void draw32(u32 x, u32 y, u32 w, u32 fc, u32 bc, u8 *pixmap);
++	void draw8Bg(u32 x, u32 y, u32 w, u32 fc, u32 bc, u8 *pixmap);
++	void draw15Bg(u32 x, u32 y, u32 w, u32 fc, u32 bc, u8 *pixmap);
++	void draw16Bg(u32 x, u32 y, u32 w, u32 fc, u32 bc, u8 *pixmap);
++	void draw32Bg(u32 x, u32 y, u32 w, u32 fc, u32 bc, u8 *pixmap);
++
++	typedef void (Screen::*fillFun)(u32 x, u32 y, u32 w, u32 color);
++	typedef void (Screen::*drawFun)(u32 x, u32 y, u32 w, u32 fc, u32 bc, u8 *pixmap);
+ 
+ 	fillFun fill;
+ 	drawFun draw;
+diff --git a/src/screen_render.cpp b/src/screen_render.cpp
+index e8f39b8..e1e4846 100644
+--- a/src/screen_render.cpp
++++ b/src/screen_render.cpp
+@@ -109,9 +109,27 @@ void Screen::endFillDraw()
+ 	if (bgimage_mem) delete[] bgimage_mem;
+ }
+ 
+-void Screen::fillX(u32 x, u32 y, u32 w, u8 color)
++// Convert direct RGB and indexed colors to the framebuffer pixel format.
++static inline Color rgbValue(const Color *palette, u32 c)
+ {
+-	u32 c = fillColors[color];
++	if (c < NR_COLORS) return palette[c];
++	return Color{u8(c >> 16), u8(c >> 8), u8(c)};
++}
++
++static inline u32 packedColor(u32 c, u32 bits)
++{
++	if (c < NR_COLORS) return fillColors[c];
++	if (bits == 32) return c & 0xffffff;
++	const u32 r = (c >> 16) & 255, g = (c >> 8) & 255, b = c & 255;
++	if (bits == 8) return fillColors[16 + 36 * (r*5/255) + 6 * (g*5/255) + b*5/255];
++	u32 pixel = bits == 16 ? ((r>>3)<<11) | ((g>>2)<<5) | (b>>3)
++	                       : ((r>>3)<<10) | ((g>>3)<<5) | (b>>3);
++	return pixel | (pixel << 16);
++}
++
++void Screen::fillX(u32 x, u32 y, u32 w, u32 color)
++{
++	u32 c = packedColor(color, mBitsPerPixel);
+ 	u8 *dst = mVMemBase + y * mBytesPerLine + x * bytes_per_pixel;
+ 
+ 	// get better performance if write-combining not enabled for video memory
+@@ -129,7 +147,7 @@ void Screen::fillX(u32 x, u32 y, u32 w, u8 color)
+ 	}
+ }
+ 
+-void Screen::fillXBg(u32 x, u32 y, u32 w, u8 color)
++void Screen::fillXBg(u32 x, u32 y, u32 w, u32 color)
+ {
+ 	if (color == bgcolor) {
+ 		u32 offset = y * mBytesPerLine + x * bytes_per_pixel;
+@@ -139,18 +157,18 @@ void Screen::fillXBg(u32 x, u32 y, u32 w, u8 color)
+ 	}
+ }
+ 
+-void Screen::draw8(u32 x, u32 y, u32 w, u8 fc, u8 bc, u8 *pixmap)
++void Screen::draw8(u32 x, u32 y, u32 w, u32 fc, u32 bc, u8 *pixmap)
+ {
+ 	bool isfg;
+ 	u8 *dst = mVMemBase + y * mBytesPerLine + x * bytes_per_pixel;
+ 
+ 	for (; w--; pixmap++, dst++) {
+ 		isfg = (*pixmap & 0x80);
+-		writeb(dst, fillColors[isfg ? fc : bc]);
++		writeb(dst, packedColor(isfg ? fc : bc, 8));
+ 	}
+ }
+ 
+-void Screen::draw8Bg(u32 x, u32 y, u32 w, u8 fc, u8 bc, u8 *pixmap)
++void Screen::draw8Bg(u32 x, u32 y, u32 w, u32 fc, u32 bc, u8 *pixmap)
+ {
+ 	if (bc != bgcolor) {
+ 		draw8(x, y, w, fc, bc, pixmap);
+@@ -164,13 +182,13 @@ void Screen::draw8Bg(u32 x, u32 y, u32 w, u8 fc, u8 bc, u8 *pixmap)
+ 
+ 	for (; w--; pixmap++, dst++, bgimg++) {
+ 		isfg = (*pixmap & 0x80);
+-		writeb(dst, isfg ? fillColors[fc] : (*bgimg));
++		writeb(dst, isfg ? packedColor(fc, 8) : (*bgimg));
+ 	}
+ }
+ 
+ #define drawX(bits, lred, lgreen, lblue, type, fbwrite) \
+  \
+-void Screen::draw##bits(u32 x, u32 y, u32 w, u8 fc, u8 bc, u8 *pixmap) \
++void Screen::draw##bits(u32 x, u32 y, u32 w, u32 fc, u32 bc, u8 *pixmap) \
+ { \
+ 	u8 red, green, blue; \
+ 	u8 pixel; \
+@@ -180,12 +198,12 @@ void Screen::draw##bits(u32 x, u32 y, u32 w, u8 fc, u8 bc, u8 *pixmap) \
+ 	for (; w--; pixmap++, dst++) { \
+ 		pixel = *pixmap; \
+  \
+-		if (!pixel) fbwrite(dst, fillColors[bc]); \
+-		else if (pixel == 0xff) fbwrite(dst, fillColors[fc]); \
++		if (!pixel) fbwrite(dst, packedColor(bc, bits)); \
++		else if (pixel == 0xff) fbwrite(dst, packedColor(fc, bits)); \
+ 		else { \
+-			red = mPalette[bc].red + (((mPalette[fc].red - mPalette[bc].red) * pixel) >> 8); \
+-			green = mPalette[bc].green + (((mPalette[fc].green - mPalette[bc].green) * pixel) >> 8); \
+-			blue = mPalette[bc].blue + (((mPalette[fc].blue - mPalette[bc].blue) * pixel) >> 8); \
++			red = rgbValue(mPalette, bc).red + (((rgbValue(mPalette, fc).red - rgbValue(mPalette, bc).red) * pixel) >> 8); \
++			green = rgbValue(mPalette, bc).green + (((rgbValue(mPalette, fc).green - rgbValue(mPalette, bc).green) * pixel) >> 8); \
++			blue = rgbValue(mPalette, bc).blue + (((rgbValue(mPalette, fc).blue - rgbValue(mPalette, bc).blue) * pixel) >> 8); \
+  \
+ 			color = ((red >> (8 - lred) << (lgreen + lblue)) | (green >> (8 - lgreen) << lblue) | (blue >> (8 - lblue))); \
+ 			fbwrite(dst, color); \
+@@ -199,7 +217,7 @@ drawX(32, 8, 8, 8, u32, writel)
+ 
+ #define drawXBg(bits, lred, lgreen, lblue, type, fbwrite) \
+  \
+-void Screen::draw##bits##Bg(u32 x, u32 y, u32 w, u8 fc, u8 bc, u8 *pixmap) \
++void Screen::draw##bits##Bg(u32 x, u32 y, u32 w, u32 fc, u32 bc, u8 *pixmap) \
+ { \
+ 	if (bc != bgcolor) { \
+ 		draw##bits(x, y, w, fc, bc, pixmap); \
+@@ -219,7 +237,7 @@ void Screen::draw##bits##Bg(u32 x, u32 y, u32 w, u8 fc, u8 bc, u8 *pixmap) \
+ 		pixel = *pixmap; \
+  \
+ 		if (!pixel) fbwrite(dst, *bgimg); \
+-		else if (pixel == 0xff) fbwrite(dst, fillColors[fc]); \
++		else if (pixel == 0xff) fbwrite(dst, packedColor(fc, bits)); \
+ 		else { \
+ 			color = *bgimg; \
+  \
+@@ -227,9 +245,9 @@ void Screen::draw##bits##Bg(u32 x, u32 y, u32 w, u8 fc, u8 bc, u8 *pixmap) \
+ 			greenbg = ((color >> lblue) & ((1 << lgreen) - 1)) << (8 - lgreen); \
+ 			bluebg = (color & ((1 << lblue) - 1)) << (8 - lblue); \
+  \
+-			red = redbg + (((mPalette[fc].red - redbg) * pixel) >> 8); \
+-			green = greenbg + (((mPalette[fc].green - greenbg) * pixel) >> 8); \
+-			blue = bluebg + (((mPalette[fc].blue - bluebg) * pixel) >> 8); \
++			red = redbg + (((rgbValue(mPalette, fc).red - redbg) * pixel) >> 8); \
++			green = greenbg + (((rgbValue(mPalette, fc).green - greenbg) * pixel) >> 8); \
++			blue = bluebg + (((rgbValue(mPalette, fc).blue - bluebg) * pixel) >> 8); \
+  \
+ 			color = ((red >> (8 - lred) << (lgreen + lblue)) | (green >> (8 - lgreen) << lblue) | (blue >> (8 - lblue))); \
+ 			fbwrite(dst, color); \
