@@ -11,14 +11,52 @@ void Shell::initWordChars(s8 *buf, u32 len) { memset(buf, 0, len); }
 
 struct Terminal : Shell {
 	std::string reply;
+	unsigned bells = 0, clears = 0, palette = 0;
+	void request(RequestType type, u32 value) override {
+		if (type == Bell) ++bells;
+		if (type == PaletteSet) palette = value;
+		if (type == PaletteClear) ++clears;
+	}
 	Terminal() { VTerm::resize(160, 30); }
 	void feed(const char *s) { input((const u8 *)s, strlen(s)); }
 	void drawChars(CharAttr, u16, u16, u16, u16, u16 *, bool *) override {}
 	void sendBack(const s8 *s) override { reply += s; }
 };
 
+static void checkOsc()
+{
+	const char *sequences[] = {
+		"\033]0;title\007", "\033]2;title\033\\", "\033]11;?\234",
+		"\033]2;시title\007", "\033]2;\302\234text\033\\",
+		"\033]2;\360\237\234\200text\234",
+		"\033]0;bad\030", "\033]0;bad\032", "\033]0;bad\033[31m"
+	};
+	for (auto seq : sequences) {
+		std::string input = std::string("A") + seq + "B";
+		for (size_t i = 1; i < input.size(); ++i) {
+			Terminal t;
+			t.feed(input.substr(0, i).c_str());
+			t.feed(input.substr(i).c_str());
+			assert(t.charCode(0, 0) == 'A' && t.charCode(1, 0) == 'B');
+			assert(t.bells == 0);
+		}
+	}
+	Terminal t;
+	t.feed("A\033]0;bad");
+	t.feed(std::string(65536, 'x').c_str());
+	t.feed("\r\nB");
+	assert(t.charCode(0, 0) == 'A' && t.charCode(0, 1) == 'B');
+	t.feed("\033]0;bad\nC");
+	assert(t.charCode(1, 2) == 'C');
+	t.feed("\033]0;bad\rD");
+	assert(t.charCode(0, 2) == 'D');
+	t.feed("\033]Pa12bC34\033]R");
+	assert(t.palette == 0xa12bc34 && t.clears == 1);
+}
+
 int main()
 {
+	checkOsc();
 	Terminal t;
 	// RGB components 11 and 12 must not switch character sets.
 	t.feed("\033[38;2;12;11;255;48;2;41;65;89m한글");

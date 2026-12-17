@@ -159,28 +159,45 @@ index 657c4a4..3336d50 100644
  
  	switch (type) {
 diff --git a/src/lib/vterm.cpp b/src/lib/vterm.cpp
-index 3a5dcc7..e6f4147 100644
+index 3a5dcc7..e94d0c9 100644
 --- a/src/lib/vterm.cpp
 +++ b/src/lib/vterm.cpp
-@@ -132,6 +132,7 @@ void VTerm::reset()
+@@ -132,6 +132,8 @@ void VTerm::reset()
  {
  	utf8 = true;
  	utf8_count = 0;
 +	skip_osc = false;
++	osc_utf8_left = 0;
  	g0_is_active = true;
  	g0_charset = Lat1Map;
  	g1_charset = GrafMap;
-@@ -300,6 +301,19 @@ void VTerm::input(const u8 *buf, u32 count)
+@@ -300,6 +302,35 @@ void VTerm::input(const u8 *buf, u32 count)
  		count--;
  		rescan = 0;
  
-+		// Skip OSC payloads so titles, hyperlinks and color queries stay off screen.
++		// A raw ST byte can also be part of a UTF-8 character in the payload.
 +		if (skip_osc) {
-+			if (c == 7 || c == 24 || c == 26 || c == 27) {
-+				skip_osc = false;
-+				esc_state = c == 27 ? ESesc : ESnormal;
++			if (osc_utf8_left && (c & 0xc0) == 0x80) {
++				--osc_utf8_left;
++				continue;
 +			}
-+			continue;
++			osc_utf8_left = 0;
++			switch (c) {
++			case 7: case 0x9c: // BEL, ST
++			case 0x18: case 0x1a: // CAN, SUB
++				skip_osc = false;
++				esc_state = ESnormal;
++				continue;
++			case 0x1b: // ST (ESC backslash) or a new escape sequence
++			case '\r': case '\n': // Recover from an unterminated OSC.
++				skip_osc = false;
++				esc_state = ESnormal;
++				break; // Let the normal parser handle this control byte.
++			default:
++				if (utf8 && c >= 0xc2 && c <= 0xf4)
++					osc_utf8_left = c < 0xe0 ? 1 : c < 0xf0 ? 2 : 3;
++				continue;
++			}
 +		}
 +		if (esc_state == ESnonstd && !palette_mode && c >= '0' && c <= '9') {
 +			skip_osc = true;
@@ -191,7 +208,7 @@ index 3a5dcc7..e6f4147 100644
  		if (esc_state != ESnormal) {
  			tc = c;
 diff --git a/src/lib/vterm.h b/src/lib/vterm.h
-index 32ffd2a..7881730 100644
+index 32ffd2a..d7d142a 100644
 --- a/src/lib/vterm.h
 +++ b/src/lib/vterm.h
 @@ -35,8 +35,8 @@ public:
@@ -223,7 +240,7 @@ index 32ffd2a..7881730 100644
  		u16 cursor_shape : 3;
  	} mode_flags;
  
-@@ -259,13 +263,13 @@ private:
+@@ -259,13 +263,14 @@ private:
  	CharAttr char_attr, s_char_attr;
  
  	static CharAttr default_char_attr;
@@ -236,6 +253,7 @@ index 32ffd2a..7881730 100644
  	u16 npar, param[NPAR];
 -	bool q_mode, palette_mode;
 +	bool q_mode, palette_mode, skip_osc;
++	u8 osc_utf8_left;
  
  	//history
  	static u16 history_lines;
