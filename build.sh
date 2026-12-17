@@ -22,6 +22,7 @@ while read -r p; do patch -p1 --fuzz=0 < "debian/patches/$p"; done < debian/patc
 autoreconf -fi
 ./configure --enable-gpm
 make -j4
+make check
 c++ -fno-rtti -Isrc/lib "$root/tests/tty.cpp" src/lib/libshell.a -lutil -o "$work/tty-test"
 "$work/tty-test"
 install -m 755 src/fbterm "$out/fbterm"

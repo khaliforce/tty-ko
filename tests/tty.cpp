@@ -20,13 +20,14 @@ struct Terminal : Shell {
 	Terminal() { VTerm::resize(160, 30); }
 	void feed(const char *s) { input((const u8 *)s, strlen(s)); }
 	void drawChars(CharAttr, u16, u16, u16, u16, u16 *, bool *) override {}
+	u32 paletteRgb(u8 index) const override { return index * 0x010101u; }
 	void sendBack(const s8 *s) override { reply += s; }
 };
 
 static void checkOsc()
 {
 	const char *sequences[] = {
-		"\033]0;title\007", "\033]2;title\033\\", "\033]11;?\234",
+		"\033]0;title\007", "\033]2;title\033\\", "\033]11;rgb:00/00/00\234",
 		"\033]2;시title\007", "\033]2;\302\234text\033\\",
 		"\033]2;\360\237\234\200text\234",
 		"\033]0;bad\030", "\033]0;bad\032", "\033]0;bad\033[31m"
@@ -57,6 +58,9 @@ static void checkOsc()
 int main()
 {
 	checkOsc();
+	Terminal query;
+	query.feed("\033]11;?\234");
+	assert(query.reply == "\033]11;rgb:0000/0000/0000\033\\");
 	Terminal t;
 	// RGB components 11 and 12 must not switch character sets.
 	t.feed("\033[38;2;12;11;255;48;2;41;65;89m한글");

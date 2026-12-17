@@ -62,7 +62,9 @@ leaves the last successful candidate selected.
   in Byeoru as well. In Korean mode type `gksrmf` and confirm **한글**.
   Toggle back, check ordinary Latin keys, then switch VTs and back.
   The keyboard patch changes system key bindings on the active VT.
-  Right Alt may conflict with AltGr layouts. Check your shortcuts.
+  The supplied ~/.fbtermrc enables both `hangul-ctrl-space=yes` and
+  `right-alt-ctrl-space=yes`. Set `right-alt-ctrl-space=no` to keep AltGr.
+  Restart FbTerm after changing these settings.
 * Run the following and check for readable text with no stray escape payloads.
 
 ~~~sh
@@ -126,12 +128,12 @@ container with an unusually high default limit can start the child promptly.
 
 | Program | Pinned base | Personal source |
 | --- | --- | --- |
-| fbterm 1.7-5 | [Debian 09d702f](https://salsa.debian.org/debian/fbterm/-/commit/09d702fac9310d6035948eeb4a660987633988f6) | [d5859b2](https://github.com/khaliforce/fbterm/commit/d5859b29753695028ed05d9bcd58236a95aba549) on `feat/tty-korean-color-mouse` |
+| fbterm 1.7-5 | [Debian 09d702f](https://salsa.debian.org/debian/fbterm/-/commit/09d702fac9310d6035948eeb4a660987633988f6) | [d216703](https://github.com/khaliforce/fbterm/commit/d216703a0368d7905bf94c66b04bcb73f0f42870) on `feat/tty-korean-color-mouse` |
 | uim 2.0.2 | `83323ea5` | [a4b3ea13](https://github.com/khaliforce/uim/commit/a4b3ea13cd684366071615af22512705982743b4) on `fix/fep-mouse-reports` |
 
 `versions` and `patches/` pin the source independently of branch movement.
 The build verifies the patched fbterm src tree, applies the Debian series,
-then builds with Autotools and GPM. It verifies the entire patched uim tree
+then builds with Autotools and GPM and runs `make check`. It verifies the entire patched uim tree
 and builds the console components with Meson, SigScheme and libgcroots.
 `tests/tty.cpp` exercises color parsing, Korean text, OSC and SGR mouse
 reports. `tests/fep.py` drives a pseudo-terminal through Byeoru with mixed

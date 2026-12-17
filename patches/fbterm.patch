@@ -1,5 +1,143 @@
+diff --git a/src/Makefile.am b/src/Makefile.am
+index 040fbdd..ccbeed2 100644
+--- a/src/Makefile.am
++++ b/src/Makefile.am
+@@ -6,6 +6,12 @@ fbterm_SOURCES = fbconfig.cpp fbconfig.h fbio.cpp fbio.h fbshell.cpp fbshell.h f
+ 	fbterm.h font.cpp font.h input.cpp input.h input_key.h mouse.cpp mouse.h screen.cpp screen.h improxy.cpp improxy.h \
+ 	screen_render.cpp fbdev.cpp fbdev.h vesadev.cpp vesadev.h vbe.h
+ EXTRA_fbterm_SOURCES = signalfd.h
++EXTRA_DIST = sgr_test.cpp pixel.h
++CLEANFILES = sgr_test
+ 
+ fbterm_CXXFLAGS = -fno-exceptions -fno-rtti -Ilib @FT2_CFLAGS@ @FC_CFLAGS@
+ fbterm_LDADD = lib/libshell.a @FT2_LIBS@ @FC_LIBS@ @X86_LIBS@ -lutil
++
++check-local: lib/libshell.a
++	$(CXXCOMPILE) $(fbterm_CXXFLAGS) $(LDFLAGS) -o sgr_test $(srcdir)/sgr_test.cpp lib/libshell.a $(LIBS)
++	./sgr_test
+diff --git a/src/Makefile.in b/src/Makefile.in
+index 443972b..1ca8c60 100644
+--- a/src/Makefile.in
++++ b/src/Makefile.in
+@@ -217,6 +217,8 @@ fbterm_SOURCES = fbconfig.cpp fbconfig.h fbio.cpp fbio.h fbshell.cpp fbshell.h f
+ 	screen_render.cpp fbdev.cpp fbdev.h vesadev.cpp vesadev.h vbe.h
+ 
+ EXTRA_fbterm_SOURCES = signalfd.h
++EXTRA_DIST = sgr_test.cpp pixel.h
++CLEANFILES = sgr_test
+ fbterm_CXXFLAGS = -fno-exceptions -fno-rtti -Ilib @FT2_CFLAGS@ @FC_CFLAGS@
+ fbterm_LDADD = lib/libshell.a @FT2_LIBS@ @FC_LIBS@ @X86_LIBS@ -lutil
+ all: all-recursive
+@@ -703,7 +705,7 @@ distdir: $(DISTFILES)
+ 	      || exit 1; \
+ 	  fi; \
+ 	done
+-check-am: all-am
++check-am: all-am check-local
+ check: check-recursive
+ all-am: Makefile $(PROGRAMS)
+ installdirs: installdirs-recursive
+@@ -728,6 +730,7 @@ install-strip:
+ mostlyclean-generic:
+ 
+ clean-generic:
++	-test -z "$(CLEANFILES)" || rm -f $(CLEANFILES)
+ 
+ distclean-generic:
+ 	-test -z "$(CONFIG_CLEAN_FILES)" || rm -f $(CONFIG_CLEAN_FILES)
+@@ -827,3 +830,9 @@ uninstall-am: uninstall-binPROGRAMS
+ # Tell versions [3.59,3.63) of GNU make to not export all variables.
+ # Otherwise a system limit (for SysV at least) may be exceeded.
+ .NOEXPORT:
++
++.PHONY: check-local
++
++check-local: lib/libshell.a
++	$(CXXCOMPILE) $(fbterm_CXXFLAGS) $(LDFLAGS) -o sgr_test $(srcdir)/sgr_test.cpp lib/libshell.a $(LIBS)
++	./sgr_test
+diff --git a/src/fbconfig.cpp b/src/fbconfig.cpp
+index 14240b6..238bffe 100644
+--- a/src/fbconfig.cpp
++++ b/src/fbconfig.cpp
+@@ -207,6 +207,10 @@ void Config::checkConfigFile(const s8 *name)
+ 		"\n"
+ 		"# treat ambiguous width characters as wide\n"
+ 		"#ambiguous-wide=yes\n"
++		"\n"
++		"# External input methods: send Ctrl+Space and keep console shortcuts\n"
++		"#hangul-ctrl-space=yes\n"
++		"#right-alt-ctrl-space=yes\n"
+ 		;
+ 
+ 	struct stat cstat;
+@@ -236,6 +240,8 @@ bool Config::parseArgs(s32 argc, s8 **argv)
+ 		{ "cursor-interval", required_argument, 0, 1 },
+ 		{ "font-width", required_argument, 0, 2 },
+ 		{ "font-height", required_argument, 0, 4 },
++		{ "hangul-ctrl-space", no_argument, 0, 5 },
++		{ "right-alt-ctrl-space", no_argument, 0, 6 },
+ 		{ "ambiguous-wide", no_argument, 0, 'a' },
+ #ifdef ENABLE_VESA
+ 		{ "vesa-mode", required_argument, 0, 3 },
+@@ -267,6 +273,8 @@ bool Config::parseArgs(s32 argc, s8 **argv)
+ 				"  -b, --color-background=NUM      specify background color\n"
+ 				"  -e, --text-encodings=TEXT       specify additional text encodings\n"
+ 				"  -r, --screen-rotate=NUM         specify orientation of screen display\n"
++				"      --hangul-ctrl-space         map Hangul to Ctrl+Space\n"
++				"      --right-alt-ctrl-space      map Right Alt to Ctrl+Space\n"
+ 				"  -a, --ambiguous-wide            treat ambiguous width characters as wide\n"
+ 				"  -i, --input-method=TEXT         specify input method program\n"
+ 				"      --cursor-shape=NUM          specify default cursor shape\n"
+diff --git a/src/fbdev.cpp b/src/fbdev.cpp
+index a9b6b90..7fefa04 100644
+--- a/src/fbdev.cpp
++++ b/src/fbdev.cpp
+@@ -84,17 +84,26 @@ FbDev *FbDev::initFbDev()
+ 		return 0;
+ 	}
+ 
+-	return new FbDev();
++	u8 *memory = (u8 *)mmap(0, finfo.smem_len, PROT_READ | PROT_WRITE, MAP_SHARED, fbdev_fd, 0);
++	if (memory == MAP_FAILED) {
++		perror("mapping framebuffer");
++		close(fbdev_fd);
++		return 0;
++	}
++	return new FbDev(memory);
+ }
+ 
+-FbDev::FbDev()
++FbDev::FbDev(u8 *memory)
+ {
++	mVMemBase = memory;
+ 	mWidth = vinfo.xres;
+ 	mHeight = vinfo.yres;
+ 	mBitsPerPixel = vinfo.bits_per_pixel;
++	// Linux also reports RGB555 as 16 bits of storage with five green bits.
++	if (mBitsPerPixel == 16 && vinfo.red.length == 5 &&
++	    vinfo.green.length == 5 && vinfo.blue.length == 5)
++		mBitsPerPixel = 15;
+ 	mBytesPerLine = finfo.line_length;
+-	mVMemBase = (u8 *)mmap(0, finfo.smem_len, PROT_READ | PROT_WRITE, MAP_SHARED, fbdev_fd, 0);
+-
+ 
+ 	if (mRotateType == Rotate0 || mRotateType == Rotate180) {
+ 		bool ypan = (vinfo.yres_virtual > vinfo.yres && finfo.ypanstep && !(FH(1) % finfo.ypanstep));
+diff --git a/src/fbdev.h b/src/fbdev.h
+index df7536d..063a618 100644
+--- a/src/fbdev.h
++++ b/src/fbdev.h
+@@ -28,7 +28,7 @@ private:
+ 	friend class Screen;
+ 	static FbDev *initFbDev();
+ 
+-	FbDev();
++	explicit FbDev(u8 *memory);
+ 	~FbDev();
+ 
+ 	virtual void setupOffset();
 diff --git a/src/fbshell.cpp b/src/fbshell.cpp
-index bce28c7..d8fef04 100644
+index bce28c7..be02c86 100644
 --- a/src/fbshell.cpp
 +++ b/src/fbshell.cpp
 @@ -440,7 +440,7 @@ void FbShell::updateCursor()
@@ -11,7 +149,20 @@ index bce28c7..d8fef04 100644
  			attr.fcolor = attr.bcolor;
  			attr.bcolor = temp;
  		}
-@@ -696,15 +696,15 @@ void FbShell::expose(u16 x, u16 y, u16 w, u16 h)
+@@ -507,6 +507,12 @@ void FbShell::modeChanged(ModeType type)
+ 	}
+ }
+ 
++u32 FbShell::paletteRgb(u8 index) const
++{
++	const Color &color = (mPaletteChanged ? mPalette : defaultPalette)[index];
++	return (color.red << 16) | (color.green << 8) | color.blue;
++}
++
+ void FbShell::request(RequestType type,  u32 val)
+ {
+ 	bool active = (manager->activeShell() == this);
+@@ -696,15 +702,15 @@ void FbShell::expose(u16 x, u16 y, u16 w, u16 h)
  
  void FbShell::adjustCharAttr(CharAttr &attr)
  {
@@ -31,79 +182,71 @@ index bce28c7..d8fef04 100644
  		attr.bcolor = attr.fcolor;
  		attr.fcolor = temp;
  
+diff --git a/src/fbshell.h b/src/fbshell.h
+index 983ce1d..cec607e 100644
+--- a/src/fbshell.h
++++ b/src/fbshell.h
+@@ -44,6 +44,7 @@ private:
+ 	virtual bool moveChars(u16 sx, u16 sy, u16 dx, u16 dy, u16 w, u16 h);
+ 	virtual void drawCursor(CharAttr attr, u16 x, u16 y, u16 c);
+ 	virtual void modeChanged(ModeType type);
++	virtual u32 paletteRgb(u8 index) const;
+ 	virtual void request(RequestType type, u32 val = 0);
+ 
+ 	virtual void initShellProcess();
+diff --git a/src/fbterm.cpp b/src/fbterm.cpp
+index 38d4014..1a4d98a 100644
+--- a/src/fbterm.cpp
++++ b/src/fbterm.cpp
+@@ -164,11 +164,12 @@ void FbTerm::run()
+ {
+ 	if (!mInit) return;
+ 
++	mRun = true;
+ 	if (isActiveTerm()) processSignal(SIGUSR2);
++	if (!mRun) return;
+ 
+ 	FbShellManager::instance()->createShell();
+ 
+-	mRun = true;
+ 	FbIoDispatcher *io = (FbIoDispatcher*)IoDispatcher::instance();
+ 	while (mRun) {
+ 		io->poll();
+@@ -203,7 +204,12 @@ void FbTerm::processSignal(u32 signo)
+ 	case SIGUSR2:
+ 		Mouse::instance()->switchVc(true);
+ 		TtyInput::instance()->switchVc(true);
+-		Screen::instance()->switchVc(true);
++		if (!Screen::instance()->switchVc(true)) {
++			TtyInput::instance()->switchVc(false);
++			Mouse::instance()->switchVc(false);
++			exit();
++			return;
++		}
+ 		FbShellManager::instance()->switchVc(true);
+ 		break;
+ 
 diff --git a/src/input.cpp b/src/input.cpp
-index f6ab87b..b33e3ab 100644
+index f6ab87b..890ba0e 100644
 --- a/src/input.cpp
 +++ b/src/input.cpp
-@@ -99,73 +99,28 @@ void TtyInput::switchVc(bool enter)
+@@ -97,8 +97,46 @@ void TtyInput::switchVc(bool enter)
+ 	tcsetattr(STDIN_FILENO, TCSAFLUSH, &tm);
+ }
  
- void TtyInput::setupSysKey(bool restore)
- {
--	#define T_SHIFT (1 << KG_SHIFT)
--	#define T_CTRL (1 << KG_CTRL)
--	#define T_CTRL_ALT ((1 << KG_CTRL) + (1 << KG_ALT))
--
--	static bool syskey_saved = false;
--	static struct KeyEntry {
--		u8 table;
--		u8 keycode;
--		u16 new_val;
--		u16 old_val;
--	} sysKeyTable[] = {
--		{T_SHIFT,    KEY_PAGEUP,   SHIFT_PAGEUP},
--		{T_SHIFT,    KEY_PAGEDOWN, SHIFT_PAGEDOWN},
--		{T_SHIFT,    KEY_LEFT,	   SHIFT_LEFT},
--		{T_SHIFT,    KEY_RIGHT,    SHIFT_RIGHT},
--		{T_CTRL,     KEY_SPACE,    CTRL_SPACE},
--		{T_CTRL_ALT, KEY_1,        CTRL_ALT_1},
--		{T_CTRL_ALT, KEY_2,        CTRL_ALT_2},
--		{T_CTRL_ALT, KEY_3,        CTRL_ALT_3},
--		{T_CTRL_ALT, KEY_4,        CTRL_ALT_4},
--		{T_CTRL_ALT, KEY_5,        CTRL_ALT_5},
--		{T_CTRL_ALT, KEY_6,        CTRL_ALT_6},
--		{T_CTRL_ALT, KEY_7,        CTRL_ALT_7},
--		{T_CTRL_ALT, KEY_8,	       CTRL_ALT_8},
--		{T_CTRL_ALT, KEY_9,        CTRL_ALT_9},
--		{T_CTRL_ALT, KEY_0,        CTRL_ALT_0},
--		{T_CTRL_ALT, KEY_C,        CTRL_ALT_C},
--		{T_CTRL_ALT, KEY_D,        CTRL_ALT_D},
--		{T_CTRL_ALT, KEY_E,        CTRL_ALT_E},
--		{T_CTRL_ALT, KEY_F1,       CTRL_ALT_F1},
--		{T_CTRL_ALT, KEY_F2,       CTRL_ALT_F2},
--		{T_CTRL_ALT, KEY_F3,       CTRL_ALT_F3},
--		{T_CTRL_ALT, KEY_F4,       CTRL_ALT_F4},
--		{T_CTRL_ALT, KEY_F5,       CTRL_ALT_F5},
--		{T_CTRL_ALT, KEY_F6,       CTRL_ALT_F6},
--		{T_CTRL_ALT, KEY_K,       CTRL_ALT_K},
--	};
--
--	if (!syskey_saved && restore) return;
--
--	seteuid(0);
--
--	s8 imapp[128];
--	Config::instance()->getOption("input-method", imapp, sizeof(imapp));
--
--	for (u32 i = 0; i < sizeof(sysKeyTable) / sizeof(KeyEntry); i++) {
--		if (!imapp[0]
--				&& (sysKeyTable[i].new_val == CTRL_SPACE
--					|| sysKeyTable[i].new_val == CTRL_ALT_K)) continue;
--
--		kbentry entry;
--		entry.kb_table = sysKeyTable[i].table;
--		entry.kb_index = sysKeyTable[i].keycode;
--
--		if (!syskey_saved) {
--			ioctl(STDIN_FILENO, KDGKBENT, &entry);
--			sysKeyTable[i].old_val = entry.kb_value;
++static void setupCtrlSpaceKeys(bool restore, const bool enabled[2])
++{
 +	// Map Hangul and Right Alt to Ctrl+Space only on the active console.
-+	static const u8 keys[] = {KEY_RIGHTALT, KEY_HANGEUL};
++	static const u8 keys[] = {KEY_HANGEUL, KEY_RIGHTALT};
 +	static u16 saved[2];
 +	static bool changed[2] = {};
 +	for (u32 i = 0; i < sizeof(keys); ++i) {
-+		if (restore != changed[i]) continue;
++		if (!enabled[i] || restore != changed[i]) continue;
 +		kbentry entry = {0, keys[i], 0};
-+		if (ioctl(STDIN_FILENO, KDGKBENT, &entry) < 0) continue;
++		if (ioctl(STDIN_FILENO, KDGKBENT, &entry) < 0) {
++			keymapFailure = true;
++			continue;
++		}
 +		if (!restore) {
 +			saved[i] = entry.kb_value;
 +			entry.kb_value = K(KT_LATIN, 0);
@@ -113,94 +256,338 @@ index f6ab87b..b33e3ab 100644
 +				continue;
 +			}
 +			entry.kb_value = saved[i];
- 		}
--
--		entry.kb_value = (restore ? sysKeyTable[i].old_val : sysKeyTable[i].new_val);
--		s32 ret = ioctl(STDIN_FILENO, KDSKBENT, &entry); //should have perm CAP_SYS_TTY_CONFIG
--		if (!keymapFailure && ret == -1) keymapFailure = true;
++		}
 +		if (ioctl(STDIN_FILENO, KDSKBENT, &entry) == 0)
 +			changed[i] = !restore;
 +		else keymapFailure = true;
- 	}
--
--	if (!syskey_saved && !restore) syskey_saved = true;
--
--	seteuid(getuid());
- }
- 
- void TtyInput::readyRead(s8 *buf, u32 len)
-diff --git a/src/lib/shell.cpp b/src/lib/shell.cpp
-index 657c4a4..3336d50 100644
---- a/src/lib/shell.cpp
-+++ b/src/lib/shell.cpp
-@@ -152,6 +152,24 @@ void Shell::mouseInput(u16 x, u16 y, s32 type, s32 buttons)
- 
- 	if (rtype == MouseNone) return;
- 
-+	// SGR mouse reports use one-based coordinates and a lowercase 'm' for releases.
-+	if (rtype == MouseX11 && mouseSgr()) {
-+		int code = (btn & LeftButton) ? 0 : (btn & MidButton) ? 1 : (btn & RightButton) ? 2 : 3;
-+		if (type == Move) {
-+			if (!mouseMotion() || (code == 3 && mouseMotion() != 3)) return;
-+			code |= 32;
-+		} else if (type == Wheel) {
-+			code = (btn & WheelDown) ? 65 : 64;
-+		} else if (code == 3) return;
-+		if (modifies & ShiftButton) code |= 4;
-+		if (modifies & AltButton) code |= 8;
-+		if (modifies & ControlButton) code |= 16;
-+		s8 report[48];
-+		snprintf(report, sizeof(report), "\033[<%d;%d;%d%c", code, x + 1, y + 1, type == Release ? 'm' : 'M');
-+		sendBack(report);
++	}
++}
++
+ void TtyInput::setupSysKey(bool restore)
+ {
++	bool enabled[2] = {false, false};
++	Config::instance()->getOption("hangul-ctrl-space", enabled[0]);
++	Config::instance()->getOption("right-alt-ctrl-space", enabled[1]);
++	if (enabled[0] || enabled[1]) {
++		// External input methods need the console shortcuts left intact.
++		setupCtrlSpaceKeys(restore, enabled);
 +		return;
 +	}
 +
- 	s32 val = -1;
+ 	#define T_SHIFT (1 << KG_SHIFT)
+ 	#define T_CTRL (1 << KG_CTRL)
+ 	#define T_CTRL_ALT ((1 << KG_CTRL) + (1 << KG_ALT))
+diff --git a/src/lib/Makefile.am b/src/lib/Makefile.am
+index 935f08f..6ca886c 100644
+--- a/src/lib/Makefile.am
++++ b/src/lib/Makefile.am
+@@ -2,3 +2,12 @@ noinst_LIBRARIES = libshell.a
+ 
+ libshell_a_SOURCES = io.cpp io.h shell.cpp shell.h vterm_action.cpp vterm.cpp vterm_states.cpp vterm.h type.h instance.h wcwidth.cpp charsetmap.cpp
+ libshell_a_CXXFLAGS = -fno-exceptions -fno-rtti
++
++EXTRA_DIST = osc_test.cpp mouse_test.cpp
++CLEANFILES = osc_test mouse_test
++
++check-local: libshell.a
++	$(CXXCOMPILE) $(libshell_a_CXXFLAGS) $(LDFLAGS) -o osc_test $(srcdir)/osc_test.cpp libshell.a $(LIBS)
++	./osc_test
++	$(CXXCOMPILE) $(libshell_a_CXXFLAGS) $(LDFLAGS) -o mouse_test $(srcdir)/mouse_test.cpp libshell.a -lutil $(LIBS)
++	./mouse_test
+diff --git a/src/lib/Makefile.in b/src/lib/Makefile.in
+index 2898d0c..9122be0 100644
+--- a/src/lib/Makefile.in
++++ b/src/lib/Makefile.in
+@@ -171,6 +171,8 @@ top_srcdir = @top_srcdir@
+ noinst_LIBRARIES = libshell.a
+ libshell_a_SOURCES = io.cpp io.h shell.cpp shell.h vterm_action.cpp vterm.cpp vterm_states.cpp vterm.h type.h instance.h wcwidth.cpp charsetmap.cpp
+ libshell_a_CXXFLAGS = -fno-exceptions -fno-rtti
++EXTRA_DIST = osc_test.cpp mouse_test.cpp
++CLEANFILES = osc_test mouse_test
+ all: all-am
+ 
+ .SUFFIXES:
+@@ -421,7 +423,7 @@ distdir: $(DISTFILES)
+ 	    || exit 1; \
+ 	  fi; \
+ 	done
+-check-am: all-am
++check-am: all-am check-local
+ check: check-am
+ all-am: Makefile $(LIBRARIES)
+ installdirs:
+@@ -442,6 +444,7 @@ install-strip:
+ mostlyclean-generic:
+ 
+ clean-generic:
++	-test -z "$(CLEANFILES)" || rm -f $(CLEANFILES)
+ 
+ distclean-generic:
+ 	-test -z "$(CONFIG_CLEAN_FILES)" || rm -f $(CONFIG_CLEAN_FILES)
+@@ -538,3 +541,11 @@ uninstall-am:
+ # Tell versions [3.59,3.63) of GNU make to not export all variables.
+ # Otherwise a system limit (for SysV at least) may be exceeded.
+ .NOEXPORT:
++
++.PHONY: check-local
++
++check-local: libshell.a
++	$(CXXCOMPILE) $(libshell_a_CXXFLAGS) $(LDFLAGS) -o osc_test $(srcdir)/osc_test.cpp libshell.a $(LIBS)
++	./osc_test
++	$(CXXCOMPILE) $(libshell_a_CXXFLAGS) $(LDFLAGS) -o mouse_test $(srcdir)/mouse_test.cpp libshell.a -lutil $(LIBS)
++	./mouse_test
+diff --git a/src/lib/mouse_test.cpp b/src/lib/mouse_test.cpp
+new file mode 100644
+index 0000000..83ff05d
+--- /dev/null
++++ b/src/lib/mouse_test.cpp
+@@ -0,0 +1,64 @@
++// Check wire bytes without GPM, a child process or a physical pointer.
++#include "shell.h"
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <string>
++
++u16 VTerm::init_history_lines() { return 0; }
++bool VTerm::init_ambiguous_wide() { return false; }
++u8 VTerm::init_default_color(bool foreground) { return foreground ? 7 : 0; }
++void Shell::initWordChars(s8 *, u32) {}
++IoDispatcher *IoDispatcher::createInstance() { return 0; }
++
++class TestShell : public Shell {
++public:
++	TestShell() { VTerm::resize(300, 10); }
++	void feed(const char *s) { input((const u8 *)s, strlen(s)); }
++	void expect(int line, int type, int buttons, const char *expected, u16 x = 0)
++	{
++		reply.clear();
++		mouseInput(x, 1, type, buttons);
++		if (reply != expected) {
++			fprintf(stderr, "Mouse report mismatch at line %d\n", line);
++			exit(1);
++		}
++	}
++private:
++	std::string reply;
++	void drawChars(CharAttr, u16, u16, u16, u16, u16 *, bool *) {}
++	void sendBack(const s8 *s) { reply += s; }
++	u32 paletteRgb(u8) const { return 0; }
++};
++
++int main()
++{
++	TestShell t;
++	t.expect(__LINE__, Wheel, WheelDown, "");
++	t.feed("\033[?9h");
++	t.expect(__LINE__, Press, LeftButton | ControlButton, "\033[M !\"");
++	t.expect(__LINE__, Release, LeftButton, "");
++	t.expect(__LINE__, Wheel, WheelUp, "");
++	t.feed("\033[?1000h");
++	t.expect(__LINE__, Press, RightButton, "\033[M\"!\"");
++	t.expect(__LINE__, Release, RightButton, "\033[M#!\"");
++	t.expect(__LINE__, Wheel, WheelDown, "\033[Ma!\"");
++	t.expect(__LINE__, Move, LeftButton, "");
++	t.expect(__LINE__, Press, LeftButton, "", 223);
++	t.feed("\033[?1002;1006h");
++	t.expect(__LINE__, Press, LeftButton, "\033[<0;1;2M");
++	t.expect(__LINE__, Release, LeftButton, "\033[<0;1;2m");
++	t.expect(__LINE__, Move, NoButton, "");
++	t.expect(__LINE__, Move, MidButton, "\033[<33;1;2M");
++	t.expect(__LINE__, Wheel, WheelUp | ControlButton | AltButton, "\033[<88;300;2M", 299);
++	t.expect(__LINE__, Wheel, WheelDown | ShiftButton, "");
++	t.feed("\033[?1003h\033[?1002l");
++	t.expect(__LINE__, Move, NoButton, "\033[<35;1;2M");
++	t.feed("\033[?1006l");
++	t.expect(__LINE__, Move, LeftButton, "\033[M@!\"");
++	t.feed("\033[?1003l\033[?1006h");
++	t.expect(__LINE__, Wheel, WheelUp, "");
++	t.feed("\033[?1000h\033c");
++	t.expect(__LINE__, Wheel, WheelDown, "");
++	puts("Mouse tests passed");
++}
+diff --git a/src/lib/osc_test.cpp b/src/lib/osc_test.cpp
+new file mode 100644
+index 0000000..26a99c9
+--- /dev/null
++++ b/src/lib/osc_test.cpp
+@@ -0,0 +1,76 @@
++// Regression tests for OSC framing, color replies and Linux console palettes.
++#include "vterm.h"
++#include <algorithm>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string>
++
++u16 VTerm::init_history_lines() { return 0; }
++bool VTerm::init_ambiguous_wide() { return false; }
++u8 VTerm::init_default_color(bool foreground) { return foreground ? 7 : 0; }
++
++class Terminal : public VTerm {
++public:
++	Terminal() : VTerm(40, 4), palette(0), resets(0), bells(0) {}
++	std::string reply;
++	u32 palette, resets, bells;
++
++	void feed(const std::string &s, size_t chunk)
++	{
++		for (size_t i = 0; i < s.size(); i += chunk)
++			input((const u8 *)s.data() + i, std::min(chunk, s.size() - i));
++	}
++
++private:
++	void drawChars(CharAttr, u16, u16, u16, u16, u16 *, bool *) {}
++	void sendBack(const s8 *s) { reply += s; }
++	u32 paletteRgb(u8 index) const { return index * 0x010101u; }
++	void request(RequestType type, u32 val)
++	{
++		if (type == PaletteSet) palette = val;
++		if (type == PaletteClear) ++resets;
++		if (type == Bell) ++bells;
++	}
++};
++
++#define CHECK(expr) do { if (!(expr)) { \
++	fprintf(stderr, "OSC test failed at line %d, chunk %u: %s\n", __LINE__, chunk, #expr); \
++	exit(1); } } while (0)
++
++int main()
++{
++	for (unsigned chunk = 1; chunk <= 32; ++chunk) {
++		Terminal t;
++		t.feed("A\033]0;한글일한\007\033];title\033\\\033]ltext\007"
++		       "\033]8;;https://example.org\033\\B\033]8;;\033\\"
++		       "\2352;title\234\033]52;c;?\007\033]133;A\007C", chunk);
++		CHECK(t.charCode(0, 0) == 'A' && t.charCode(1, 0) == 'B');
++		CHECK(t.charCode(2, 0) == 'C' && t.charCode(3, 0) == ' ');
++		CHECK(!t.bells && t.reply.empty());
++
++		t.feed("\033]10;?\030\033]11;?\032\033]10;?\033[31mD"
++		       "\033]0;missing\rE\033]0;missing\nF", chunk);
++		CHECK(t.charCode(3, 0) == 'D' && t.charAttr(3, 0).fcolor == 1);
++		CHECK(t.charCode(0, 0) == 'E' && t.charCode(1, 1) == 'F');
++		CHECK(t.reply.empty());
++
++		t.feed("\033]P1Ab12ef\033]R\033]4;255;?\007\033]10;?;?\033\\", chunk);
++		CHECK(t.palette == 0x1ab12ef && t.resets == 1);
++		CHECK(t.reply == "\033]4;255;rgb:ffff/ffff/ffff\007"
++		                 "\033]10;rgb:0707/0707/0707\033\\"
++		                 "\033]11;rgb:0000/0000/0000\033\\");
++		t.reply.clear();
++		t.feed("\033]4;256;?\007\033]4;;?\007\033]10;?extra\007"
++		       "\033]10;?" + std::string(1, '\0') + "\007"
++		       "\033]52;c;" + std::string(8192, 'x') + "\007G", chunk);
++		CHECK(t.reply.empty() && !t.bells && t.charCode(2, 1) == 'G');
++		t.feed("일한H", chunk);
++		CHECK(t.charCode(3, 1) == 0xc77c && t.charCode(5, 1) == 0xd55c);
++		CHECK(t.charCode(7, 1) == 'H');
++
++		t.feed("\033[38;2;18;52;86m\033[8]\033]10;?\234\033]11;?\007", chunk);
++		CHECK(t.reply == "\033]10;rgb:1212/3434/5656\033\\"
++		                 "\033]11;rgb:0000/0000/0000\007");
++	}
++	puts("OSC tests passed");
++}
+diff --git a/src/lib/shell.cpp b/src/lib/shell.cpp
+index 657c4a4..d7c3710 100644
+--- a/src/lib/shell.cpp
++++ b/src/lib/shell.cpp
+@@ -145,46 +145,50 @@ void Shell::mouseInput(u16 x, u16 y, s32 type, s32 buttons)
+ 	s32 modifies = buttons & ModifyButtonMask;
+ 	u16 rtype = mode(MouseReport);
+ 
+-	if (btn && rtype != Wheel && (rtype == MouseNone || (modifies & ShiftButton))) {
+-		textSelect(x, y, type, btn);
++	// Shift bypasses reporting for local selection.
++	if (rtype == MouseNone || (modifies & ShiftButton)) {
++		if (btn && type != Wheel) textSelect(x, y, type, btn);
+ 		return;
+ 	}
+ 
+-	if (rtype == MouseNone) return;
+-
+-	s32 val = -1;
++	bool sgr = rtype == MouseX11 && mouseSgr();
++	int code = (btn & LeftButton) ? 0 : (btn & MidButton) ? 1 : (btn & RightButton) ? 2 : 3;
++	if (rtype == MouseX10 && type != Press && type != DblClick) return;
  
  	switch (type) {
+ 	case Press:
+ 	case DblClick:
+-		if (btn & LeftButton) val = 0;
+-		else if (btn & MidButton) val = 1;
+-		else if (btn & RightButton) val = 2;
++		if (code == 3) return;
+ 		break;
+ 	case Release:
+-		if (rtype == MouseX11) val = 3;
++		if (!sgr) code = 3;
++		else if (code == 3) return;
++		break;
++	case Move:
++		if (!mouseMotion() || (code == 3 && mouseMotion() != 3)) return;
++		code |= 32;
+ 		break;
+ 	case Wheel:
+-		if (rtype == MouseX11) {
+-			val = 64;
+-			if (btn & WheelDown) val |= 1;
+-		}
++		code = (btn & WheelDown) ? 65 : 64;
+ 		break;
+ 	default:
+-		break;
++		return;
+ 	}
+ 
+-	if (rtype == MouseX11 && val != -1) {
+-		if (modifies & ShiftButton)	val |= 4;
+-		if (modifies & AltButton) val |= 8;
+-		if (modifies & ControlButton) val |= 16;
++	if (rtype == MouseX11) {
++		if (modifies & AltButton) code |= 8;
++		if (modifies & ControlButton) code |= 16;
+ 	}
+ 
+-	if (val != -1) {
+-		s8 buf[8];
+-		snprintf(buf, sizeof(buf), "\e[M%c%c%c", ' ' + val, ' ' + x + 1, ' ' + y + 1);
+-		sendBack(buf);
++	s8 report[48];
++	if (sgr) {
++		snprintf(report, sizeof(report), "\033[<%d;%d;%d%c", code, x + 1, y + 1, type == Release ? 'm' : 'M');
++	} else {
++		// Classic reports use a single byte per coordinate, offset by 33.
++		if (x > 222 || y > 222) return;
++		snprintf(report, sizeof(report), "\033[M%c%c%c", 32 + code, 33 + x, 33 + y);
+ 	}
++	sendBack(report);
+ }
+ 
+ void Shell::textSelect(u16 x, u16 y, s32 type, s32 btn)
 diff --git a/src/lib/vterm.cpp b/src/lib/vterm.cpp
-index 3a5dcc7..e94d0c9 100644
+index 3a5dcc7..53d1291 100644
 --- a/src/lib/vterm.cpp
 +++ b/src/lib/vterm.cpp
-@@ -132,6 +132,8 @@ void VTerm::reset()
+@@ -25,7 +25,7 @@
+ #define MIN(a, b) ((a) < (b) ? (a) : (b))
+ #define MAX(a, b) ((a) > (b) ? (a) : (b))
+ 
+-VTerm::CharAttr VTerm::default_char_attr = { 0, 0, 1, 0, 0, 0, 0, VTerm::CharAttr::Single };
++VTerm::CharAttr VTerm::default_char_attr = { 0, 1, 0, 0, 0, 0, 0, VTerm::CharAttr::Single };
+ 
+ VTerm::CharAttr VTerm::normal_char_attr()
  {
- 	utf8 = true;
- 	utf8_count = 0;
-+	skip_osc = false;
-+	osc_utf8_left = 0;
- 	g0_is_active = true;
- 	g0_charset = Lat1Map;
- 	g1_charset = GrafMap;
-@@ -300,6 +302,35 @@ void VTerm::input(const u8 *buf, u32 count)
+@@ -300,6 +300,15 @@ void VTerm::input(const u8 *buf, u32 count)
  		count--;
  		rescan = 0;
  
-+		// A raw ST byte can also be part of a UTF-8 character in the payload.
-+		if (skip_osc) {
-+			if (osc_utf8_left && (c & 0xc0) == 0x80) {
-+				--osc_utf8_left;
-+				continue;
-+			}
-+			osc_utf8_left = 0;
-+			switch (c) {
-+			case 7: case 0x9c: // BEL, ST
-+			case 0x18: case 0x1a: // CAN, SUB
-+				skip_osc = false;
-+				esc_state = ESnormal;
-+				continue;
-+			case 0x1b: // ST (ESC backslash) or a new escape sequence
-+			case '\r': case '\n': // Recover from an unterminated OSC.
-+				skip_osc = false;
-+				esc_state = ESnormal;
-+				break; // Let the normal parser handle this control byte.
-+			default:
-+				if (utf8 && c >= 0xc2 && c <= 0xf4)
-+					osc_utf8_left = c < 0xe0 ? 1 : c < 0xf0 ? 2 : 3;
-+				continue;
-+			}
-+		}
-+		if (esc_state == ESnonstd && !palette_mode && c >= '0' && c <= '9') {
-+			skip_osc = true;
++		if (esc_state == ESnonstd && !palette_mode && consume_osc(c)) continue;
++
++		// Accept a standalone C1 OSC, never a continuation of UTF-8 text.
++		if (esc_state == ESnormal && c == 0x9d && utf8 && !utf8_count && !mode_flags.display_ctrl) {
++			begin_osc();
++			esc_state = ESnonstd;
 +			continue;
 +		}
 +
@@ -208,21 +595,34 @@ index 3a5dcc7..e94d0c9 100644
  		if (esc_state != ESnormal) {
  			tc = c;
 diff --git a/src/lib/vterm.h b/src/lib/vterm.h
-index 32ffd2a..d7d142a 100644
+index 32ffd2a..b71d566 100644
 --- a/src/lib/vterm.h
 +++ b/src/lib/vterm.h
-@@ -35,8 +35,8 @@ public:
+@@ -35,14 +35,15 @@ public:
  				|| italic != a.italic || underline != a.underline || blink != a.blink || reverse != a.reverse;
  		}
  
 -		u16 fcolor : 8;
 -		u16 bcolor : 8;
-+		u32 fcolor;
-+		u32 bcolor;
- 		u16 intensity : 2; // 0 = half-bright, 1 = normal, 2 = bold
- 		u16 italic : 1;
- 		u16 underline : 1;
-@@ -79,6 +79,8 @@ public:
+-		u16 intensity : 2; // 0 = half-bright, 1 = normal, 2 = bold
+-		u16 italic : 1;
+-		u16 underline : 1;
+-		u16 blink : 1;
+-		u16 reverse : 1;
+-		u16 type : 2;
++		// Keep each color and its flags in one 32-bit word, including scrollback.
++		u32 fcolor : 25; // palette index or bit 24 plus RGB
++		u32 intensity : 2; // 0 = half-bright, 1 = normal, 2 = bold
++		u32 italic : 1;
++		u32 underline : 1;
++		u32 blink : 1;
++		u32 reverse : 1;
++		u32 bcolor : 25;
++		u32 type : 2;
+ 	};
+ 
+ 	typedef enum {
+@@ -79,6 +80,8 @@ public:
  	u16 h() { return height; }
  	void historyDisplay(bool absolute, s32 num);
  	u16 mode(ModeType type);
@@ -231,7 +631,34 @@ index 32ffd2a..d7d142a 100644
  	void resize(u16 w, u16 h);
  	void input(const u8 *buf, u32 count);
  	void expose(u16 x, u16 y, u16 w, u16 h);
-@@ -252,6 +254,8 @@ private:
+@@ -93,6 +96,7 @@ protected:
+ 	virtual void drawChars(CharAttr attr, u16 x, u16 y, u16 w, u16 num, u16 *chars, bool *dws) = 0;
+ 	virtual bool moveChars(u16 sx, u16 sy, u16 dx, u16 dy, u16 w, u16 h) { return false; }
+ 	virtual void drawCursor(CharAttr attr, u16 x, u16 y, u16 c) {}
++	virtual u32 paletteRgb(u8 index) const = 0;
+ 	virtual void sendBack(const s8 *data) {}
+ 	virtual void modeChanged(ModeType type) {}
+ 	virtual void historyChanged(u32 cur, u32 total) {}
+@@ -156,6 +160,7 @@ private:
+ 	void set_mode();
+ 	void clear_mode();
+ 	void enable_mode(bool);
++	void apply_mode(u16 number, bool enable);
+ 	void set_display_attr();
+ 	void set_utf8();
+ 	void clear_utf8();
+@@ -167,6 +172,10 @@ private:
+ 	u32 translate_char(u32);
+ 	void set_cursor_type();
+ 	void linux_specific();
++	void begin_osc();
++	bool consume_osc(u8 c);
++	void finish_osc(bool bel);
++	void report_color(u32 command, u32 color, bool bel);
+ 	void begin_set_palette();
+ 	void set_palette();
+ 	void reset_palette();
+@@ -252,6 +261,8 @@ private:
  		u16 autorepeat_key : 1;
  		u16 cursorkey_esco : 1;
  		u16 mouse_report : 2;
@@ -240,7 +667,7 @@ index 32ffd2a..d7d142a 100644
  		u16 cursor_shape : 3;
  	} mode_flags;
  
-@@ -259,13 +263,14 @@ private:
+@@ -259,13 +270,16 @@ private:
  	CharAttr char_attr, s_char_attr;
  
  	static CharAttr default_char_attr;
@@ -252,30 +679,91 @@ index 32ffd2a..d7d142a 100644
  	#define NPAR 16
  	u16 npar, param[NPAR];
 -	bool q_mode, palette_mode;
-+	bool q_mode, palette_mode, skip_osc;
-+	u8 osc_utf8_left;
++	bool q_mode, palette_mode, osc_escape;
++	// Only retain a possible color query. Discard longer payloads in place.
++	char osc_query[8];
++	u8 osc_length, osc_utf8_left;
  
  	//history
  	static u16 history_lines;
 diff --git a/src/lib/vterm_action.cpp b/src/lib/vterm_action.cpp
-index c1cbe05..547565e 100644
+index c1cbe05..276f108 100644
 --- a/src/lib/vterm_action.cpp
 +++ b/src/lib/vterm_action.cpp
-@@ -441,7 +441,13 @@ void VTerm::enable_mode(bool enable)
+@@ -399,7 +399,13 @@ void VTerm::keypad_application()
+ 
+ void VTerm::enable_mode(bool enable)
+ {
+-	switch (param[0] + 1000 * q_mode) {
++	for (u16 i = 0; i <= npar; ++i) apply_mode(param[i], enable);
++}
++
++void VTerm::apply_mode(u16 number, bool enable)
++{
++	// Keep private DEC modes distinct from ordinary CSI modes.
++	switch (number + (q_mode ? 0x10000 : 0)) {
+ 	case 3:
+ 		mode_flags.display_ctrl = enable;
+ 		break;
+@@ -410,38 +416,48 @@ void VTerm::enable_mode(bool enable)
+ 		mode_flags.crlf = enable;
+ 		modeChanged(CRWithLF);
+ 		break;
+-	case 1001 :
++	case 0x10000 + 1:
+ 		mode_flags.cursorkey_esco = enable;
+ 		modeChanged(CursorKeyEscO);
+ 		break;
+-	case 1003 :
++	case 0x10000 + 3:
+ 		mode_flags.col_132 = enable;
+ 		break;
+-	case 1005 :
++	case 0x10000 + 5:
+ 		mode_flags.inverse_screen = enable;
+ 		for (u16 i = 0; i < height; i++) {
+ 			changed_line(i, 0, width - 1);
+ 		}
+ 		break;
+-	case 1006 :
++	case 0x10000 + 6:
+ 		mode_flags.cursor_relative = enable;
+ 		break;
+-	case 1007 :
++	case 0x10000 + 7:
+ 		mode_flags.auto_wrap = enable;
+ 		break;
+-	case 1008 :
++	case 0x10000 + 8:
+ 		mode_flags.autorepeat_key = enable;
+ 		modeChanged(AutoRepeatKey);
+ 		break;
+-	case 1009 :
++	case 0x10000 + 9:
++		if (!enable && mode_flags.mouse_report != MouseX10) break;
++		mode_flags.mouse_motion = 0;
+ 		mode_flags.mouse_report = (enable ? MouseX10 : MouseNone);
+ 		modeChanged(MouseReport);
+ 		break;
+-	case 1025 :
++	case 0x10000 + 25:
  		mode_flags.cursor_visible = enable;
  		modeChanged(CursorVisible);
  		break;
-+	case 2006 :
+-	case 2000 :
++	case 0x10000 + 1006:
 +		mode_flags.mouse_sgr = enable;
 +		break;
-+	case 2002 :
-+	case 2003 :
- 	case 2000 :
-+		mode_flags.mouse_motion = enable && param[0] != 1000 ? param[0] - 1000 : 0;
++	case 0x10000 + 1002:
++	case 0x10000 + 1003:
++	case 0x10000 + 1000:
++		if (!enable && (mode_flags.mouse_report != MouseX11 ||
++		                mode_flags.mouse_motion != number - 1000)) break;
++		mode_flags.mouse_motion = enable ? number - 1000 : 0;
  		mode_flags.mouse_report = (enable ? MouseX11 : MouseNone);
  		modeChanged(MouseReport);
  		break;
-@@ -519,10 +525,32 @@ void VTerm::set_display_attr()
+@@ -519,10 +535,37 @@ void VTerm::set_display_attr()
  		case 30 ... 37:
  			char_attr.fcolor = param[n] % 10;
  			break;
@@ -289,8 +777,13 @@ index c1cbe05..547565e 100644
 -			char_attr.fcolor = cur_fcolor;
 -			char_attr.underline = true;
 +		case 48: {
-+			// Bit 24 distinguishes direct RGB colors from palette indices.
 +			bool fg = param[n] == 38;
++			// Legacy Linux SGR 38 selects the default foreground and underline.
++			if (fg && (n == npar || (param[n+1] != 5 && param[n+1] != 2))) {
++				char_attr.fcolor = cur_fcolor;
++				char_attr.underline = true;
++				break;
++			}
 +			u32 color;
 +			if (n < npar && param[n+1] == 5) {
 +				if (n + 2 > npar) return;
@@ -310,6 +803,122 @@ index c1cbe05..547565e 100644
  		case 39:
  			char_attr.fcolor = cur_fcolor;
  			char_attr.underline = false;
+@@ -646,6 +689,88 @@ void VTerm::linux_specific()
+ 	}
+ }
+ 
++void VTerm::begin_osc()
++{
++	clear_param();
++	osc_length = osc_utf8_left = 0;
++	osc_escape = false;
++}
++
++bool VTerm::consume_osc(u8 c)
++{
++	if (osc_escape) {
++		// ESC may introduce ST or interrupt OSC with a new sequence.
++		if (c != '\\') {
++			esc_state = ESesc;
++			return false;
++		}
++		finish_osc(false);
++		esc_state = ESnormal;
++		return true;
++	}
++
++	// Keep the Linux console's fixed-length ESC ] P and ESC ] R commands.
++	if (!osc_length && (c == 'P' || c == 'R')) return false;
++
++	if (osc_utf8_left && (c & 0xc0) == 0x80) {
++		--osc_utf8_left;
++		return true;
++	}
++	osc_utf8_left = 0;
++	switch (c) {
++	case 7: case 0x9c:
++		finish_osc(c == 7);
++		esc_state = ESnormal;
++		return true;
++	case 0x1b:
++		osc_escape = true;
++		return true;
++	case 0x18: case 0x1a:
++		esc_state = ESnormal;
++		return true;
++	case '\r': case '\n':
++		esc_state = ESnormal;
++		return false;
++	default:
++		if (utf8 && c >= 0xc2 && c <= 0xf4)
++			osc_utf8_left = c < 0xe0 ? 1 : c < 0xf0 ? 2 : 3;
++		if (osc_length < sizeof(osc_query)) osc_query[osc_length++] = c;
++		return true;
++	}
++}
++
++void VTerm::finish_osc(bool bel)
++{
++	if (osc_length >= sizeof(osc_query)) return;
++	osc_query[osc_length] = 0;
++	if (strlen(osc_query) != osc_length) return;
++
++	if (!strcmp(osc_query, "10;?")) report_color(10, cur_fcolor, bel);
++	else if (!strcmp(osc_query, "11;?")) report_color(11, cur_bcolor, bel);
++	else if (!strcmp(osc_query, "10;?;?")) {
++		report_color(10, cur_fcolor, bel);
++		report_color(11, cur_bcolor, bel);
++	} else if (!strncmp(osc_query, "4;", 2)) {
++		u32 index = 0;
++		const char *p = osc_query + 2;
++		if (*p < '0' || *p > '9') return;
++		while (*p >= '0' && *p <= '9') index = index * 10 + (*p++ - '0');
++		if (index < 256 && !strcmp(p, ";?")) report_color(4, index, bel);
++	}
++}
++
++void VTerm::report_color(u32 command, u32 color, bool bel)
++{
++	u32 rgb = color < 256 ? paletteRgb(color) : color;
++	char prefix[12], reply[48];
++	if (command == 4) snprintf(prefix, sizeof(prefix), "4;%u", color);
++	else snprintf(prefix, sizeof(prefix), "%u", command);
++	snprintf(reply, sizeof(reply), "\033]%s;rgb:%04x/%04x/%04x%s", prefix,
++		((rgb >> 16) & 255) * 257, ((rgb >> 8) & 255) * 257, (rgb & 255) * 257,
++		bel ? "\007" : "\033\\");
++	sendBack(reply);
++}
++
+ void VTerm::begin_set_palette()
+ {
+ 	if (palette_mode || npar) esc_state = ESnormal;
+@@ -685,11 +810,11 @@ void VTerm::fbterm_specific()
+ {
+ 	switch (param[0]) {
+ 	case 1:
+-		if (npar == 1) char_attr.fcolor = param[1];
++		if (npar == 1 && param[1] < 256) char_attr.fcolor = param[1];
+ 		break;
+ 
+ 	case 2:
+-		if (npar == 1) char_attr.bcolor = param[1];
++		if (npar == 1 && param[1] < 256) char_attr.bcolor = param[1];
+ 		break;
+ 
+ 	case 3:
+diff --git a/src/lib/vterm_states.cpp b/src/lib/vterm_states.cpp
+index 49e7588..a431ec5 100644
+--- a/src/lib/vterm_states.cpp
++++ b/src/lib/vterm_states.cpp
+@@ -50,7 +50,7 @@ const VTerm::Sequence VTerm::escape_sequences[] = {
+ 
+ 	// ESesc
+ 	{ '[', &VTerm::clear_param,	ESsquare },
+-	{ ']', &VTerm::clear_param,	ESnonstd },
++	{ ']', &VTerm::begin_osc,	ESnonstd },
+ 	{ '%', 0,	ESpercent },
+ 	{ '#', 0,	EShash },
+ 	{ '(', &VTerm::current_is_g0,	EScharset },
 diff --git a/src/mouse.cpp b/src/mouse.cpp
 index 0435dd9..1739aeb 100644
 --- a/src/mouse.cpp
@@ -323,11 +932,66 @@ index 0435dd9..1739aeb 100644
  
  		shell->mouseInput(newx, newy, type, buttons);
  		x = newx;
+diff --git a/src/pixel.h b/src/pixel.h
+new file mode 100644
+index 0000000..f0a7250
+--- /dev/null
++++ b/src/pixel.h
+@@ -0,0 +1,33 @@
++#ifndef FBTERM_PIXEL_H
++#define FBTERM_PIXEL_H
++
++#include "screen.h"
++
++static inline Color rgbValue(const Color *palette, u32 c)
++{
++	if (c < NR_COLORS) return palette[c];
++	Color color = {u8(c >> 16), u8(c >> 8), u8(c)};
++	return color;
++}
++
++// Nearest level of the default 6x6x6 cube (0, 95, 135, 175, 215, 255).
++static inline u32 cubeLevel(u32 value)
++{
++	return value < 48 ? 0 : value < 115 ? 1 : (value - 35) / 40;
++}
++
++// Replicate narrow pixels so the fill loop can write a word at a time.
++static inline u32 packRgb(u32 c, u32 bits)
++{
++	if (bits == 32) return c & 0xffffff;
++	const u32 r = (c >> 16) & 255, g = (c >> 8) & 255, b = c & 255;
++	if (bits == 8) {
++		u32 index = 16 + 36 * cubeLevel(r) + 6 * cubeLevel(g) + cubeLevel(b);
++		return index * 0x01010101u;
++	}
++	u32 pixel = bits == 16 ? ((r>>3)<<11) | ((g>>2)<<5) | (b>>3)
++	                       : ((r>>3)<<10) | ((g>>3)<<5) | (b>>3);
++	return pixel | (pixel << 16);
++}
++
++#endif
 diff --git a/src/screen.cpp b/src/screen.cpp
-index 4da2453..5adbfe5 100644
+index 4da2453..e344ca4 100644
 --- a/src/screen.cpp
 +++ b/src/screen.cpp
-@@ -197,7 +197,7 @@ void Screen::eraseMargin(bool top, u16 h)
+@@ -134,13 +134,14 @@ void Screen::showInfo(bool verbose)
+ 		drvId(), mWidth, mHeight, mBitsPerPixel, scrollstr[mScrollType]);
+ }
+ 
+-void Screen::switchVc(bool enter)
++bool Screen::switchVc(bool enter)
+ {
+ 	mOffsetCur = 0;
+ 	setupOffset();
+ 
+ 	setupPalette(!enter);
+ 	if (enter && mPalette) eraseMargin(true, mRows);
++	return true;
+ }
+ 
+ bool Screen::move(u16 scol, u16 srow, u16 dcol, u16 drow, u16 w, u16 h)
+@@ -197,7 +198,7 @@ void Screen::eraseMargin(bool top, u16 h)
  	}
  }
  
@@ -336,7 +1000,7 @@ index 4da2453..5adbfe5 100644
  {
  	u32 startx, fw = FW(1);
  
-@@ -240,7 +240,7 @@ void Screen::drawText(u32 x, u32 y, u8 fc, u8 bc, u16 num, u16 *text, bool *dw)
+@@ -240,7 +241,7 @@ void Screen::drawText(u32 x, u32 y, u8 fc, u8 bc, u16 num, u16 *text, bool *dw)
  	}
  }
  
@@ -345,7 +1009,7 @@ index 4da2453..5adbfe5 100644
  {
  	for (; num--; text++, dw++) {
  		drawGlyph(x, y, fc, bc, *text, *dw);
-@@ -254,7 +254,7 @@ void Screen::adjustOffset(u32 &x, u32 &y)
+@@ -254,7 +255,7 @@ void Screen::adjustOffset(u32 &x, u32 &y)
  	else y += mOffsetCur;
  }
  
@@ -354,7 +1018,7 @@ index 4da2453..5adbfe5 100644
  {
  	if (x >= mWidth || y >= mHeight || !w || !h) return;
  	if (x + w > mWidth) w = mWidth - x;
-@@ -269,7 +269,7 @@ void Screen::fillRect(u32 x, u32 y, u32 w, u32 h, u8 color)
+@@ -269,7 +270,7 @@ void Screen::fillRect(u32 x, u32 y, u32 w, u32 h, u8 color)
  	}
  }
  
@@ -364,7 +1028,7 @@ index 4da2453..5adbfe5 100644
  	if (x >= mWidth || y >= mHeight) return;
  
 diff --git a/src/screen.h b/src/screen.h
-index 136d1e2..3181aca 100644
+index 136d1e2..5448662 100644
 --- a/src/screen.h
 +++ b/src/screen.h
 @@ -45,8 +45,8 @@ public :
@@ -378,6 +1042,15 @@ index 136d1e2..3181aca 100644
  
  	bool move(u16 scol, u16 srow, u16 dcol, u16 drow, u16 w, u16 h);
  	void setPalette(const Color *palette);
+@@ -54,7 +54,7 @@ public :
+ 	void enableScroll(bool enable) { mScrollEnable = enable; }
+ 
+ 	void showInfo(bool verbose);
+-	virtual void switchVc(bool enter);
++	virtual bool switchVc(bool enter);
+ 
+ protected:
+ 	u32 mWidth, mHeight;
 @@ -77,26 +77,26 @@ private:
  	virtual const s8 *drvId() = 0;
  
@@ -421,31 +1094,26 @@ index 136d1e2..3181aca 100644
  	fillFun fill;
  	drawFun draw;
 diff --git a/src/screen_render.cpp b/src/screen_render.cpp
-index e8f39b8..e1e4846 100644
+index e8f39b8..45a03c7 100644
 --- a/src/screen_render.cpp
 +++ b/src/screen_render.cpp
-@@ -109,9 +109,27 @@ void Screen::endFillDraw()
+@@ -22,6 +22,7 @@
+ #include <string.h>
+ #include "screen.h"
+ #include "fbconfig.h"
++#include "pixel.h"
+ 
+ #define writeb(addr, val) (*(volatile u8 *)(addr) = (val))
+ #define writew(addr, val) (*(volatile u16 *)(addr) = (val))
+@@ -109,9 +110,14 @@ void Screen::endFillDraw()
  	if (bgimage_mem) delete[] bgimage_mem;
  }
  
 -void Screen::fillX(u32 x, u32 y, u32 w, u8 color)
-+// Convert direct RGB and indexed colors to the framebuffer pixel format.
-+static inline Color rgbValue(const Color *palette, u32 c)
++static inline u32 packedColor(u32 c, u32 bits)
  {
 -	u32 c = fillColors[color];
-+	if (c < NR_COLORS) return palette[c];
-+	return Color{u8(c >> 16), u8(c >> 8), u8(c)};
-+}
-+
-+static inline u32 packedColor(u32 c, u32 bits)
-+{
-+	if (c < NR_COLORS) return fillColors[c];
-+	if (bits == 32) return c & 0xffffff;
-+	const u32 r = (c >> 16) & 255, g = (c >> 8) & 255, b = c & 255;
-+	if (bits == 8) return fillColors[16 + 36 * (r*5/255) + 6 * (g*5/255) + b*5/255];
-+	u32 pixel = bits == 16 ? ((r>>3)<<11) | ((g>>2)<<5) | (b>>3)
-+	                       : ((r>>3)<<10) | ((g>>3)<<5) | (b>>3);
-+	return pixel | (pixel << 16);
++	return c < NR_COLORS ? fillColors[c] : packRgb(c, bits);
 +}
 +
 +void Screen::fillX(u32 x, u32 y, u32 w, u32 color)
@@ -454,7 +1122,7 @@ index e8f39b8..e1e4846 100644
  	u8 *dst = mVMemBase + y * mBytesPerLine + x * bytes_per_pixel;
  
  	// get better performance if write-combining not enabled for video memory
-@@ -129,7 +147,7 @@ void Screen::fillX(u32 x, u32 y, u32 w, u8 color)
+@@ -129,7 +135,7 @@ void Screen::fillX(u32 x, u32 y, u32 w, u8 color)
  	}
  }
  
@@ -463,7 +1131,7 @@ index e8f39b8..e1e4846 100644
  {
  	if (color == bgcolor) {
  		u32 offset = y * mBytesPerLine + x * bytes_per_pixel;
-@@ -139,18 +157,18 @@ void Screen::fillXBg(u32 x, u32 y, u32 w, u8 color)
+@@ -139,18 +145,18 @@ void Screen::fillXBg(u32 x, u32 y, u32 w, u8 color)
  	}
  }
  
@@ -485,7 +1153,7 @@ index e8f39b8..e1e4846 100644
  {
  	if (bc != bgcolor) {
  		draw8(x, y, w, fc, bc, pixmap);
-@@ -164,13 +182,13 @@ void Screen::draw8Bg(u32 x, u32 y, u32 w, u8 fc, u8 bc, u8 *pixmap)
+@@ -164,13 +170,13 @@ void Screen::draw8Bg(u32 x, u32 y, u32 w, u8 fc, u8 bc, u8 *pixmap)
  
  	for (; w--; pixmap++, dst++, bgimg++) {
  		isfg = (*pixmap & 0x80);
@@ -501,7 +1169,7 @@ index e8f39b8..e1e4846 100644
  { \
  	u8 red, green, blue; \
  	u8 pixel; \
-@@ -180,12 +198,12 @@ void Screen::draw##bits(u32 x, u32 y, u32 w, u8 fc, u8 bc, u8 *pixmap) \
+@@ -180,12 +186,12 @@ void Screen::draw##bits(u32 x, u32 y, u32 w, u8 fc, u8 bc, u8 *pixmap) \
  	for (; w--; pixmap++, dst++) { \
  		pixel = *pixmap; \
   \
@@ -519,7 +1187,7 @@ index e8f39b8..e1e4846 100644
   \
  			color = ((red >> (8 - lred) << (lgreen + lblue)) | (green >> (8 - lgreen) << lblue) | (blue >> (8 - lblue))); \
  			fbwrite(dst, color); \
-@@ -199,7 +217,7 @@ drawX(32, 8, 8, 8, u32, writel)
+@@ -199,7 +205,7 @@ drawX(32, 8, 8, 8, u32, writel)
  
  #define drawXBg(bits, lred, lgreen, lblue, type, fbwrite) \
   \
@@ -528,7 +1196,7 @@ index e8f39b8..e1e4846 100644
  { \
  	if (bc != bgcolor) { \
  		draw##bits(x, y, w, fc, bc, pixmap); \
-@@ -219,7 +237,7 @@ void Screen::draw##bits##Bg(u32 x, u32 y, u32 w, u8 fc, u8 bc, u8 *pixmap) \
+@@ -219,7 +225,7 @@ void Screen::draw##bits##Bg(u32 x, u32 y, u32 w, u8 fc, u8 bc, u8 *pixmap) \
  		pixel = *pixmap; \
   \
  		if (!pixel) fbwrite(dst, *bgimg); \
@@ -537,7 +1205,7 @@ index e8f39b8..e1e4846 100644
  		else { \
  			color = *bgimg; \
   \
-@@ -227,9 +245,9 @@ void Screen::draw##bits##Bg(u32 x, u32 y, u32 w, u8 fc, u8 bc, u8 *pixmap) \
+@@ -227,9 +233,9 @@ void Screen::draw##bits##Bg(u32 x, u32 y, u32 w, u8 fc, u8 bc, u8 *pixmap) \
  			greenbg = ((color >> lblue) & ((1 << lgreen) - 1)) << (8 - lgreen); \
  			bluebg = (color & ((1 << lblue) - 1)) << (8 - lblue); \
   \
@@ -550,3 +1218,130 @@ index e8f39b8..e1e4846 100644
   \
  			color = ((red >> (8 - lred) << (lgreen + lblue)) | (green >> (8 - lgreen) << lblue) | (blue >> (8 - lblue))); \
  			fbwrite(dst, color); \
+diff --git a/src/sgr_test.cpp b/src/sgr_test.cpp
+new file mode 100644
+index 0000000..016dac5
+--- /dev/null
++++ b/src/sgr_test.cpp
+@@ -0,0 +1,61 @@
++// Exercise the real parser without a console or framebuffer.
++#include "lib/vterm.h"
++#include <stdio.h>
++#include "pixel.h"
++
++u16 VTerm::init_history_lines() { return 0; }
++bool VTerm::init_ambiguous_wide() { return false; }
++u8 VTerm::init_default_color(bool foreground) { return foreground ? 7 : 0; }
++
++class Terminal : public VTerm {
++public:
++	Terminal() : VTerm(40, 4) {}
++	void feed(const char *s) {
++		for (; *s; ++s) input((const u8 *)s, 1);
++	}
++private:
++	void drawChars(CharAttr, u16, u16, u16, u16, u16 *, bool *) {}
++	u32 paletteRgb(u8) const { return 0; }
++};
++
++#define CHECK(expr) do { if (!(expr)) { \
++	fprintf(stderr, "SGR test failed at line %d: %s\n", __LINE__, #expr); \
++	return 1; } } while (0)
++
++int main()
++{
++	Terminal t;
++	t.feed("\033[31mA\033[38mB\033[39mC\033[38;1mD");
++	CHECK(t.charAttr(0, 0).fcolor == 1);
++	CHECK(t.charAttr(1, 0).fcolor == 7 && t.charAttr(1, 0).underline);
++	CHECK(!t.charAttr(2, 0).underline);
++	CHECK(t.charAttr(3, 0).underline && t.charAttr(3, 0).intensity == 2);
++
++	t.feed("\033[0;97;100mE\033[38;5;11;48;5;255;1mF\033[38;5;256;48;5mG");
++	CHECK(t.charAttr(4, 0).fcolor == 15 && t.charAttr(4, 0).bcolor == 8);
++	CHECK(t.charAttr(5, 0).fcolor == 11 && t.charAttr(5, 0).bcolor == 255);
++	CHECK(!t.charAttr(5, 0).underline && t.charAttr(5, 0).intensity == 2);
++	CHECK(t.charAttr(6, 0).fcolor == 11 && t.charAttr(6, 0).bcolor == 255);
++	t.feed("\033[38;5;0;48;5;1mH\033[39;49mI");
++	CHECK(t.charAttr(7, 0).fcolor == 0 && t.charAttr(7, 0).bcolor == 1);
++	CHECK(t.charAttr(8, 0).fcolor == 7 && t.charAttr(8, 0).bcolor == 0);
++	t.feed("\033[0;38;2;11;12;255;48;2;0;0;0mJ\033[38;2;256;0;0mK");
++	CHECK(t.charAttr(9, 0).fcolor == 0x10b0cff && t.charAttr(9, 0).bcolor == 0x1000000);
++	CHECK(t.charAttr(10, 0).fcolor == 0x10b0cff && t.charAttr(10, 0).intensity == 1);
++	t.feed("\033[38;2;255;255;255;48;2;1;2;3;1;3;4;5;7mL");
++	VTerm::CharAttr attr = t.charAttr(11, 0);
++	CHECK(attr.fcolor == 0x1ffffff && attr.bcolor == 0x1010203);
++	CHECK(attr.intensity == 2 && attr.italic && attr.underline && attr.blink && attr.reverse);
++	CHECK(sizeof(attr) <= 8);
++	printf("%u bytes per cell including text\n", unsigned(sizeof(attr) + sizeof(u16)));
++
++	CHECK(packRgb(0x1000000, 8) == 0x10101010u);
++	CHECK(packRgb(0x1ffffff, 8) == 0xe7e7e7e7u);
++	CHECK(packRgb(0x15f87af, 8) == 0x43434343u);
++	CHECK(packRgb(0x1ff0000, 15) == 0x7c007c00u);
++	CHECK(packRgb(0x100ff00, 15) == 0x03e003e0u);
++	CHECK(packRgb(0x100ff00, 16) == 0x07e007e0u);
++	CHECK(packRgb(0x10000ff, 16) == 0x001f001fu);
++	CHECK(packRgb(0x1123456, 32) == 0x123456u);
++	puts("SGR tests passed");
++}
+diff --git a/src/vesadev.cpp b/src/vesadev.cpp
+index 0b1028b..6e74273 100644
+--- a/src/vesadev.cpp
++++ b/src/vesadev.cpp
+@@ -251,7 +251,7 @@ const s8 *VesaDev::drvId()
+ 	return "VESA";
+ }
+ 
+-void VesaDev::switchVc(bool enter)
++bool VesaDev::switchVc(bool enter)
+ {
+ 	if (enter) {
+ 		static bool inited = false;
+@@ -271,8 +271,6 @@ void VesaDev::switchVc(bool enter)
+ 		call_bios();
+ 
+ 		if (!inited) {
+-			inited = true;
+-
+ 			r.eax = VBE_FUN_LOGICAL_SCANLINE;
+ 			r.ebx = 1; // get scan line length
+ 			call_bios(); // return ebx: scan line length in bytes
+@@ -287,14 +285,23 @@ void VesaDev::switchVc(bool enter)
+ 			seteuid(getuid());
+ 
+ 			mVMemBase = (u8 *)mmap(0, mBytesPerLine * scanline_height, PROT_READ | PROT_WRITE, MAP_SHARED, fd, mode_info.phys_base_ptr);
++			if (mVMemBase == MAP_FAILED) {
++				perror("mapping VESA framebuffer");
++				if (fd >= 0) close(fd);
++				mVMemBase = 0;
++				save_restore_mode(false);
++				save_restore_state(false);
++				return false;
++			}
+ 			close(fd);
++			inited = true;
+ 		}
+ 	} else {
+ 		save_restore_mode(false);
+ 		save_restore_state(false);
+ 	}
+ 
+-	Screen::switchVc(enter);
++	return Screen::switchVc(enter);
+ }
+ 
+ void VesaDev::initScrollType()
+diff --git a/src/vesadev.h b/src/vesadev.h
+index 61020aa..57c6d46 100644
+--- a/src/vesadev.h
++++ b/src/vesadev.h
+@@ -34,7 +34,7 @@ private:
+ 
+ 	virtual void setupOffset();
+ 	virtual void setupPalette(bool restore);
+-	virtual void switchVc(bool enter);
++	virtual bool switchVc(bool enter);
+ 	virtual const s8 *drvId();
+ 
+ 	void initScrollType();

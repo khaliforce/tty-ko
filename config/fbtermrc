@@ -10,3 +10,5 @@ cursor-interval=500
 word-chars=._-
 screen-rotate=0
 input-method=
+hangul-ctrl-space=yes
+right-alt-ctrl-space=yes
