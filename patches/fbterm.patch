@@ -89,10 +89,19 @@ index 14240b6..238bffe 100644
  				"  -i, --input-method=TEXT         specify input method program\n"
  				"      --cursor-shape=NUM          specify default cursor shape\n"
 diff --git a/src/fbdev.cpp b/src/fbdev.cpp
-index a9b6b90..7fefa04 100644
+index a9b6b90..b438aec 100644
 --- a/src/fbdev.cpp
 +++ b/src/fbdev.cpp
-@@ -84,17 +84,26 @@ FbDev *FbDev::initFbDev()
+@@ -19,6 +19,8 @@
+  */
+ 
+ #include <stdlib.h>
++#include <errno.h>
++#include <string.h>
+ #include <stdio.h>
+ #include <unistd.h>
+ #include <fcntl.h>
+@@ -84,17 +86,27 @@ FbDev *FbDev::initFbDev()
  		return 0;
  	}
  
@@ -110,6 +119,7 @@ index a9b6b90..7fefa04 100644
 +FbDev::FbDev(u8 *memory)
  {
 +	mVMemBase = memory;
++	mNotifyI915 = !strncmp(finfo.id, "i915drmfb", sizeof(finfo.id));
  	mWidth = vinfo.xres;
  	mHeight = vinfo.yres;
  	mBitsPerPixel = vinfo.bits_per_pixel;
@@ -123,11 +133,34 @@ index a9b6b90..7fefa04 100644
  
  	if (mRotateType == Rotate0 || mRotateType == Rotate180) {
  		bool ypan = (vinfo.yres_virtual > vinfo.yres && finfo.ypanstep && !(FH(1) % finfo.ypanstep));
+@@ -133,6 +145,22 @@ const s8 *FbDev::drvId()
+ 	return finfo.id;
+ }
+ 
++void FbDev::flushDisplay()
++{
++	if (!mNotifyI915) return;
++
++	// i915 can keep scanning out compressed lines after mmap stores.
++	// A write through fbdev triggers its frontbuffer flush for the entire
++	// surface. Resubmit the first pixel once per batch without changing it.
++	u32 pixel;
++	memcpy(&pixel, mVMemBase, sizeof(pixel));
++	ssize_t written;
++	do {
++		written = pwrite(fbdev_fd, &pixel, sizeof(pixel), 0);
++	} while (written < 0 && errno == EINTR);
++	if (written != sizeof(pixel)) setupOffset();
++}
++
+ void FbDev::setupOffset()
+ {
+ 	vinfo.yoffset = mOffsetCur;
 diff --git a/src/fbdev.h b/src/fbdev.h
-index df7536d..063a618 100644
+index df7536d..d8b8ea2 100644
 --- a/src/fbdev.h
 +++ b/src/fbdev.h
-@@ -28,7 +28,7 @@ private:
+@@ -28,9 +28,11 @@ private:
  	friend class Screen;
  	static FbDev *initFbDev();
  
@@ -135,7 +168,11 @@ index df7536d..063a618 100644
 +	explicit FbDev(u8 *memory);
  	~FbDev();
  
++	bool mNotifyI915;
++	virtual void flushDisplay();
  	virtual void setupOffset();
+ 	virtual void setupPalette(bool restore);
+ 	virtual const s8 *drvId();
 diff --git a/src/fbshell.cpp b/src/fbshell.cpp
 index bce28c7..be02c86 100644
 --- a/src/fbshell.cpp
@@ -195,10 +232,10 @@ index 983ce1d..cec607e 100644
  
  	virtual void initShellProcess();
 diff --git a/src/fbterm.cpp b/src/fbterm.cpp
-index 38d4014..1a4d98a 100644
+index 38d4014..09fad01 100644
 --- a/src/fbterm.cpp
 +++ b/src/fbterm.cpp
-@@ -164,11 +164,12 @@ void FbTerm::run()
+@@ -164,13 +164,15 @@ void FbTerm::run()
  {
  	if (!mInit) return;
  
@@ -211,8 +248,11 @@ index 38d4014..1a4d98a 100644
 -	mRun = true;
  	FbIoDispatcher *io = (FbIoDispatcher*)IoDispatcher::instance();
  	while (mRun) {
++		if (FbShellManager::instance()->activeShell()) Screen::instance()->flush();
  		io->poll();
-@@ -203,7 +204,12 @@ void FbTerm::processSignal(u32 signo)
+ #ifndef HAVE_SIGNALFD
+ 		pollSignal();
+@@ -203,7 +205,12 @@ void FbTerm::processSignal(u32 signo)
  	case SIGUSR2:
  		Mouse::instance()->switchVc(true);
  		TtyInput::instance()->switchVc(true);
@@ -972,14 +1012,29 @@ index 0000000..f0a7250
 +
 +#endif
 diff --git a/src/screen.cpp b/src/screen.cpp
-index 4da2453..e344ca4 100644
+index 4da2453..133c6a1 100644
 --- a/src/screen.cpp
 +++ b/src/screen.cpp
-@@ -134,13 +134,14 @@ void Screen::showInfo(bool verbose)
+@@ -101,6 +101,7 @@ Screen::Screen()
+ 	mOffsetMax = 0;
+ 	mOffsetCur = 0;
+ 
++	mDirty = false;
+ 	mVMemBase = 0;
+ 	mPalette = 0;
+ 
+@@ -134,13 +135,21 @@ void Screen::showInfo(bool verbose)
  		drvId(), mWidth, mHeight, mBitsPerPixel, scrollstr[mScrollType]);
  }
  
 -void Screen::switchVc(bool enter)
++void Screen::flush()
++{
++	if (!mDirty) return;
++	flushDisplay();
++	mDirty = false;
++}
++
 +bool Screen::switchVc(bool enter)
  {
  	mOffsetCur = 0;
@@ -991,16 +1046,18 @@ index 4da2453..e344ca4 100644
  }
  
  bool Screen::move(u16 scol, u16 srow, u16 dcol, u16 drow, u16 w, u16 h)
-@@ -197,7 +198,7 @@ void Screen::eraseMargin(bool top, u16 h)
+@@ -197,8 +206,9 @@ void Screen::eraseMargin(bool top, u16 h)
  	}
  }
  
 -void Screen::drawText(u32 x, u32 y, u8 fc, u8 bc, u16 num, u16 *text, bool *dw)
 +void Screen::drawText(u32 x, u32 y, u32 fc, u32 bc, u16 num, u16 *text, bool *dw)
  {
++	mDirty = true;
  	u32 startx, fw = FW(1);
  
-@@ -240,7 +241,7 @@ void Screen::drawText(u32 x, u32 y, u8 fc, u8 bc, u16 num, u16 *text, bool *dw)
+ 	u16 startnum, *starttext;
+@@ -240,7 +250,7 @@ void Screen::drawText(u32 x, u32 y, u8 fc, u8 bc, u16 num, u16 *text, bool *dw)
  	}
  }
  
@@ -1009,7 +1066,7 @@ index 4da2453..e344ca4 100644
  {
  	for (; num--; text++, dw++) {
  		drawGlyph(x, y, fc, bc, *text, *dw);
-@@ -254,7 +255,7 @@ void Screen::adjustOffset(u32 &x, u32 &y)
+@@ -254,12 +264,13 @@ void Screen::adjustOffset(u32 &x, u32 &y)
  	else y += mOffsetCur;
  }
  
@@ -1018,7 +1075,13 @@ index 4da2453..e344ca4 100644
  {
  	if (x >= mWidth || y >= mHeight || !w || !h) return;
  	if (x + w > mWidth) w = mWidth - x;
-@@ -269,7 +270,7 @@ void Screen::fillRect(u32 x, u32 y, u32 w, u32 h, u8 color)
+ 	if (y + h > mHeight) h = mHeight - y;
+ 
++	mDirty = true;
+ 	rotateRect(x, y, w, h);
+ 	adjustOffset(x, y);
+ 
+@@ -269,7 +280,7 @@ void Screen::fillRect(u32 x, u32 y, u32 w, u32 h, u8 color)
  	}
  }
  
@@ -1028,7 +1091,7 @@ index 4da2453..e344ca4 100644
  	if (x >= mWidth || y >= mHeight) return;
  
 diff --git a/src/screen.h b/src/screen.h
-index 136d1e2..5448662 100644
+index 136d1e2..fc6d04c 100644
 --- a/src/screen.h
 +++ b/src/screen.h
 @@ -45,8 +45,8 @@ public :
@@ -1042,16 +1105,24 @@ index 136d1e2..5448662 100644
  
  	bool move(u16 scol, u16 srow, u16 dcol, u16 drow, u16 w, u16 h);
  	void setPalette(const Color *palette);
-@@ -54,7 +54,7 @@ public :
+@@ -54,7 +54,8 @@ public :
  	void enableScroll(bool enable) { mScrollEnable = enable; }
  
  	void showInfo(bool verbose);
 -	virtual void switchVc(bool enter);
++	void flush();
 +	virtual bool switchVc(bool enter);
  
  protected:
  	u32 mWidth, mHeight;
-@@ -77,26 +77,26 @@ private:
+@@ -72,31 +73,33 @@ protected:
+ 	const Color *mPalette;
+ 
+ private:
++	bool mDirty;
++	virtual void flushDisplay() {}
+ 	virtual void setupOffset() {}
+ 	virtual void setupPalette(bool restore) {}
  	virtual const s8 *drvId() = 0;
  
  	void eraseMargin(bool top, u16 h);

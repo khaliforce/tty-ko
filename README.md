@@ -128,7 +128,7 @@ container with an unusually high default limit can start the child promptly.
 
 | Program | Pinned base | Personal source |
 | --- | --- | --- |
-| fbterm 1.7-5 | [Debian 09d702f](https://salsa.debian.org/debian/fbterm/-/commit/09d702fac9310d6035948eeb4a660987633988f6) | [d216703](https://github.com/khaliforce/fbterm/commit/d216703a0368d7905bf94c66b04bcb73f0f42870) on `feat/tty-korean-color-mouse` |
+| fbterm 1.7-5 | [Debian 09d702f](https://salsa.debian.org/debian/fbterm/-/commit/09d702fac9310d6035948eeb4a660987633988f6) | [3cf5bc7](https://github.com/khaliforce/fbterm/commit/3cf5bc75cd13d6d442b521b8e6f0b407de1c73d9) on `feat/tty-korean-color-mouse` |
 | uim 2.0.2 | `83323ea5` | [a4b3ea13](https://github.com/khaliforce/uim/commit/a4b3ea13cd684366071615af22512705982743b4) on `fix/fep-mouse-reports` |
 
 `versions` and `patches/` pin the source independently of branch movement.
