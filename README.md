@@ -3,7 +3,7 @@
 Rebuild a Korean text console on Debian 13 (amd64). FbTerm draws Hangul on
 the Linux framebuffer. uim-fep runs Byeoru with a last-line status display.
 The personal patches add RGB and indexed colors, consume OSC strings, and
-preserve mouse events while composing Hangul. btop uses TTY-Night.
+preserve mouse events while composing Hangul. btop uses its Default theme with block graphs.
 
 ## Restore after a reinstall
 
@@ -73,7 +73,7 @@ printf '\033]8;;https://example.org\033\\link\033]8;;\033\\\n'
 btop
 ~~~
 
-* Check the TTY-Night background, graph blocks, clicks, drag/release and
+* Check the default theme, graph blocks, clicks, drag/release and
   wheel input in a mouse-aware application. Repeat while composing Hangul.
   RGB output depends on the framebuffer depth. `./check.sh` reports missing
   hardware or gpm separately. Containers cannot verify these physical checks.
@@ -86,7 +86,7 @@ btop
 | `/usr/local/libexec/fbterm-tty-ko-UID-before-*` | Root-owned 0750 copy, primary group, `cap_sys_tty_config=ep` for key mapping |
 | `~/.config/tty-ko/` | Launchers, current build link, package version, binary path and Byeoru keys |
 | `~/.fbtermrc` | Noto Sans Mono CJK KR, size 20, width 10, 1000 history lines |
-| `~/.config/btop/` | btop.conf and themes/TTY-Night.theme |
+| `~/.config/btop/` | btop.conf and the optional themes/TTY-Night.theme |
 | `~/.profile` | Guarded login hook. A known legacy hook is migrated by content hash |
 | `~/.local/state/tty-ko/` | Private snapshots for rollback |
 
