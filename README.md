@@ -3,7 +3,7 @@
 Rebuild a Korean text console on Debian 13 (amd64). FbTerm draws Hangul on
 the Linux framebuffer. uim-fep runs Byeoru with a last-line status display.
 The personal patches add RGB and indexed colors, consume OSC strings, and
-preserve mouse events while composing Hangul. btop uses its Default theme with block graphs.
+preserve mouse events while composing Hangul. btop uses its Default theme with Braille graphs.
 
 ## Restore after a reinstall
 
@@ -73,7 +73,7 @@ printf '\033]8;;https://example.org\033\\link\033]8;;\033\\\n'
 btop
 ~~~
 
-* Check the default theme, graph blocks, clicks, drag/release and
+* Check the Default theme, Braille graphs, clicks, drag/release and
   wheel input in a mouse-aware application. Repeat while composing Hangul.
   RGB output depends on the framebuffer depth. `./check.sh` reports missing
   hardware or gpm separately. Containers cannot verify these physical checks.
