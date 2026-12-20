@@ -448,10 +448,10 @@ index 0000000..83ff05d
 +}
 diff --git a/src/lib/osc_test.cpp b/src/lib/osc_test.cpp
 new file mode 100644
-index 0000000..15c6843
+index 0000000..5d0ff13
 --- /dev/null
 +++ b/src/lib/osc_test.cpp
-@@ -0,0 +1,91 @@
+@@ -0,0 +1,111 @@
 +// Regression tests for OSC framing, color replies and Linux console palettes.
 +#include "vterm.h"
 +#include <algorithm>
@@ -494,6 +494,26 @@ index 0000000..15c6843
 +int main()
 +{
 +	for (unsigned chunk = 1; chunk <= 32; ++chunk) {
++		// Codex 검색창에서 Herdr가 보내는 커서 모양 지정과 각종 확장 명령.
++		Terminal find;
++		find.feed("Find: \033[6 q\033[?25h\033[6n", chunk);
++		CHECK(find.reply == "\033[1;7R" && find.charCode(6, 0) == ' ');
++		for (char final = '@'; final <= '~'; ++final) {
++			for (char middle = ' '; middle <= '/'; ++middle)
++				find.feed(std::string("\033[?2026") + middle + final, chunk);
++		}
++		find.feed("\033[ q\033[4:3m\033[?4D\033[?6n\033[!p\033[1;2$z"
++		          "\033(B\033*B\033+0\033%/G\033 F\2336 q한", chunk);
++		CHECK(find.reply == "\033[1;7R" && find.charCode(6, 0) == 0xd55c);
++
++		Terminal strings;
++		strings.feed("A\033P$q q\033\\\033_G한글일끝\033\\\033^P\r\nR\033\\"
++		             "\033X10;?\033\\B\220long\234\230text\234\236msg\234\237G\234C", chunk);
++		strings.feed("\033_G" + std::string(8192, 'x') + "\033\\D"
++		             "\033Pcancel\030E\033_ignore\032F\033Pstop\033[32mG", chunk);
++		for (unsigned i = 0; i < 7; ++i) CHECK(strings.charCode(i, 0) == 'A' + i);
++		CHECK(strings.charAttr(6, 0).fcolor == 2 && strings.reply.empty());
++
 +		// Herdr의 Ctrl+B 진입과 탭 전환에서 키보드 모드가 바뀐다.
 +		Terminal keyboard;
 +		keyboard.feed("A\033[sB\033[<1u\033[>31uC\033[<1u\033[>7u\033[<uD", chunk);
@@ -621,7 +641,7 @@ index 657c4a4..d7c3710 100644
  
  void Shell::textSelect(u16 x, u16 y, s32 type, s32 btn)
 diff --git a/src/lib/vterm.cpp b/src/lib/vterm.cpp
-index 3a5dcc7..46df164 100644
+index 3a5dcc7..acac2ca 100644
 --- a/src/lib/vterm.cpp
 +++ b/src/lib/vterm.cpp
 @@ -25,7 +25,7 @@
@@ -633,30 +653,51 @@ index 3a5dcc7..46df164 100644
  
  VTerm::CharAttr VTerm::normal_char_attr()
  {
-@@ -300,6 +300,22 @@ void VTerm::input(const u8 *buf, u32 count)
+@@ -300,6 +300,43 @@ void VTerm::input(const u8 *buf, u32 count)
  		count--;
  		rescan = 0;
  
-+		// 사설 CSI는 종료 문자까지 소비한다. 중단된 시퀀스 뒤의 UTF-8은 다시 해석한다.
-+		if (esc_state == ESprivateCSI && c >= 0x20) {
-+			if (c < 0x40 || c == 0x7f) continue;
++		if ((esc_state == ESignoreString || (esc_state == ESnonstd && !palette_mode))
++		    && consume_string(c)) continue;
++
++		// UTF-8 연속 바이트와 독립된 C1 제어 문자를 구분한다.
++		if (esc_state == ESnormal && utf8 && !utf8_count && !mode_flags.display_ctrl) {
++			switch (c) {
++			case 0x9b:
++				clear_param();
++				esc_state = ESsquare;
++				continue;
++			case 0x90: case 0x98: case 0x9d: case 0x9e: case 0x9f:
++				begin_string();
++				esc_state = c == 0x9d ? ESnonstd : ESignoreString;
++				continue;
++			case 0x9c:
++				continue;
++			}
++		}
++
++		// 중간 문자가 더 붙으면 기존 문자 집합이나 화면 명령을 실행하지 않는다.
++		if ((esc_state == ESpercent || esc_state == EScharset || esc_state == EShash)
++		    && c >= 0x20 && c <= 0x2f) esc_state = ESignoreESC;
++
++		// ESC와 CSI의 종료 문자 범위가 다르다. 잘린 명령 뒤의 UTF-8은 다시 해석한다.
++		if ((esc_state == ESignoreCSI || esc_state == ESignoreESC) && c >= 0x20) {
++			if (c == 0x7f || c < (esc_state == ESignoreCSI ? 0x40u : 0x30u)) continue;
 +			esc_state = ESnormal;
 +			if (c < 0x7f) continue;
 +		}
 +
-+		if (esc_state == ESnonstd && !palette_mode && consume_osc(c)) continue;
-+
-+		// Accept a standalone C1 OSC, never a continuation of UTF-8 text.
-+		if (esc_state == ESnormal && c == 0x9d && utf8 && !utf8_count && !mode_flags.display_ctrl) {
-+			begin_osc();
-+			esc_state = ESnonstd;
++		// 지원하지 않는 DEC 전용 명령을 같은 글자의 일반 CSI로 처리하지 않는다.
++		if (esc_state == ESsquare && q_mode && c >= 0x40 && c <= 0x7e &&
++		    c != 'h' && c != 'l' && c != 'c') {
++			esc_state = ESnormal;
 +			continue;
 +		}
 +
  		/* Do no translation at all in control states */
  		if (esc_state != ESnormal) {
  			tc = c;
-@@ -472,7 +488,7 @@ void VTerm::do_control_char()
+@@ -472,7 +509,7 @@ void VTerm::do_control_char()
  	u8 index = (cur_char < MAX_CONTROL_CODE ? control_map[cur_char] : 0);
  	const Sequence *seq = control_sequences + index;
  
@@ -666,7 +707,7 @@ index 3a5dcc7..46df164 100644
  	}
  
 diff --git a/src/lib/vterm.h b/src/lib/vterm.h
-index 32ffd2a..711c70a 100644
+index 32ffd2a..e7398dd 100644
 --- a/src/lib/vterm.h
 +++ b/src/lib/vterm.h
 @@ -35,14 +35,15 @@ public:
@@ -722,23 +763,24 @@ index 32ffd2a..711c70a 100644
  	u32 translate_char(u32);
  	void set_cursor_type();
  	void linux_specific();
-+	void begin_osc();
-+	bool consume_osc(u8 c);
++	void begin_string();
++	bool consume_string(u8 c);
 +	void finish_osc(bool bel);
 +	void report_color(u32 command, u32 color, bool bel);
  	void begin_set_palette();
  	void set_palette();
  	void reset_palette();
-@@ -185,7 +194,7 @@ private:
+@@ -185,7 +194,8 @@ private:
  	static bool init_ambiguous_wide();
  
  	typedef enum {
 -		ESnormal = 0, ESesc, ESsquare, ESnonstd, ESpercent, EScharset, EShash, ESfunckey, ESkeep
-+		ESnormal = 0, ESesc, ESsquare, ESnonstd, ESpercent, EScharset, EShash, ESfunckey, ESkeep, ESprivateCSI
++		ESnormal = 0, ESesc, ESsquare, ESnonstd, ESpercent, EScharset, EShash, ESfunckey, ESkeep,
++		ESignoreCSI, ESignoreESC, ESignoreString
  	} EscapeState;
  
  	EscapeState esc_state;
-@@ -252,6 +261,8 @@ private:
+@@ -252,6 +262,8 @@ private:
  		u16 autorepeat_key : 1;
  		u16 cursorkey_esco : 1;
  		u16 mouse_report : 2;
@@ -747,7 +789,7 @@ index 32ffd2a..711c70a 100644
  		u16 cursor_shape : 3;
  	} mode_flags;
  
-@@ -259,13 +270,16 @@ private:
+@@ -259,13 +271,16 @@ private:
  	CharAttr char_attr, s_char_attr;
  
  	static CharAttr default_char_attr;
@@ -759,28 +801,18 @@ index 32ffd2a..711c70a 100644
  	#define NPAR 16
  	u16 npar, param[NPAR];
 -	bool q_mode, palette_mode;
-+	bool q_mode, palette_mode, osc_escape;
++	bool q_mode, palette_mode, string_escape;
 +	// Only retain a possible color query. Discard longer payloads in place.
 +	char osc_query[8];
-+	u8 osc_length, osc_utf8_left;
++	u8 osc_length, string_utf8_left;
  
  	//history
  	static u16 history_lines;
 diff --git a/src/lib/vterm_action.cpp b/src/lib/vterm_action.cpp
-index c1cbe05..47c72ba 100644
+index c1cbe05..3273ad6 100644
 --- a/src/lib/vterm_action.cpp
 +++ b/src/lib/vterm_action.cpp
-@@ -109,6 +109,9 @@ void VTerm::save_cursor()
- 
- void VTerm::restore_cursor()
- {
-+	// 키보드 기능 질의(CSI ? u)는 커서 복원(CSI u, ESC 8)과 구분한다.
-+	if (esc_state == ESsquare && q_mode) return;
-+
- 	g0_charset = s_g0_charset;
- 	g1_charset = s_g1_charset;
- 	g0_is_active = s_g0_is_active;
-@@ -399,7 +402,13 @@ void VTerm::keypad_application()
+@@ -399,7 +399,13 @@ void VTerm::keypad_application()
  
  void VTerm::enable_mode(bool enable)
  {
@@ -795,7 +827,7 @@ index c1cbe05..47c72ba 100644
  	case 3:
  		mode_flags.display_ctrl = enable;
  		break;
-@@ -410,38 +419,48 @@ void VTerm::enable_mode(bool enable)
+@@ -410,38 +416,48 @@ void VTerm::enable_mode(bool enable)
  		mode_flags.crlf = enable;
  		modeChanged(CRWithLF);
  		break;
@@ -853,7 +885,7 @@ index c1cbe05..47c72ba 100644
  		mode_flags.mouse_report = (enable ? MouseX11 : MouseNone);
  		modeChanged(MouseReport);
  		break;
-@@ -519,10 +538,37 @@ void VTerm::set_display_attr()
+@@ -519,10 +535,37 @@ void VTerm::set_display_attr()
  		case 30 ... 37:
  			char_attr.fcolor = param[n] % 10;
  			break;
@@ -893,56 +925,59 @@ index c1cbe05..47c72ba 100644
  		case 39:
  			char_attr.fcolor = cur_fcolor;
  			char_attr.underline = false;
-@@ -646,6 +692,88 @@ void VTerm::linux_specific()
+@@ -646,6 +689,91 @@ void VTerm::linux_specific()
  	}
  }
  
-+void VTerm::begin_osc()
++void VTerm::begin_string()
 +{
 +	clear_param();
-+	osc_length = osc_utf8_left = 0;
-+	osc_escape = false;
++	osc_length = string_utf8_left = 0;
++	string_escape = false;
 +}
 +
-+bool VTerm::consume_osc(u8 c)
++bool VTerm::consume_string(u8 c)
 +{
-+	if (osc_escape) {
-+		// ESC may introduce ST or interrupt OSC with a new sequence.
++	const bool osc = esc_state == ESnonstd;
++	if (string_escape) {
++		// ESC는 문자열을 끝내거나 새 명령을 시작한다.
 +		if (c != '\\') {
 +			esc_state = ESesc;
 +			return false;
 +		}
-+		finish_osc(false);
++		if (osc) finish_osc(false);
 +		esc_state = ESnormal;
 +		return true;
 +	}
 +
 +	// Keep the Linux console's fixed-length ESC ] P and ESC ] R commands.
-+	if (!osc_length && (c == 'P' || c == 'R')) return false;
++	if (osc && !osc_length && (c == 'P' || c == 'R')) return false;
 +
-+	if (osc_utf8_left && (c & 0xc0) == 0x80) {
-+		--osc_utf8_left;
++	if (string_utf8_left && (c & 0xc0) == 0x80) {
++		--string_utf8_left;
 +		return true;
 +	}
-+	osc_utf8_left = 0;
++	string_utf8_left = 0;
 +	switch (c) {
 +	case 7: case 0x9c:
-+		finish_osc(c == 7);
++		if (!osc && c == 7) return true;
++		if (osc) finish_osc(c == 7);
 +		esc_state = ESnormal;
 +		return true;
 +	case 0x1b:
-+		osc_escape = true;
++		string_escape = true;
 +		return true;
 +	case 0x18: case 0x1a:
 +		esc_state = ESnormal;
 +		return true;
 +	case '\r': case '\n':
++		if (!osc) return true;
 +		esc_state = ESnormal;
 +		return false;
 +	default:
 +		if (utf8 && c >= 0xc2 && c <= 0xf4)
-+			osc_utf8_left = c < 0xe0 ? 1 : c < 0xf0 ? 2 : 3;
-+		if (osc_length < sizeof(osc_query)) osc_query[osc_length++] = c;
++			string_utf8_left = c < 0xe0 ? 1 : c < 0xf0 ? 2 : 3;
++		if (osc && osc_length < sizeof(osc_query)) osc_query[osc_length++] = c;
 +		return true;
 +	}
 +}
@@ -997,23 +1032,30 @@ index c1cbe05..47c72ba 100644
  
  	case 3:
 diff --git a/src/lib/vterm_states.cpp b/src/lib/vterm_states.cpp
-index 49e7588..75311bc 100644
+index 49e7588..a466363 100644
 --- a/src/lib/vterm_states.cpp
 +++ b/src/lib/vterm_states.cpp
-@@ -50,7 +50,7 @@ const VTerm::Sequence VTerm::escape_sequences[] = {
+@@ -50,7 +50,12 @@ const VTerm::Sequence VTerm::escape_sequences[] = {
  
  	// ESesc
  	{ '[', &VTerm::clear_param,	ESsquare },
 -	{ ']', &VTerm::clear_param,	ESnonstd },
-+	{ ']', &VTerm::begin_osc,	ESnonstd },
++	{ ']', &VTerm::begin_string,	ESnonstd },
++	{ 'P', &VTerm::begin_string, ESignoreString },
++	{ 'X', &VTerm::begin_string, ESignoreString },
++	{ '^', &VTerm::begin_string, ESignoreString },
++	{ '_', &VTerm::begin_string, ESignoreString },
++	{ ' ' | ADDSAME(15), 0, ESignoreESC },
  	{ '%', 0,	ESpercent },
  	{ '#', 0,	EShash },
  	{ '(', &VTerm::current_is_g0,	EScharset },
-@@ -69,6 +69,7 @@ const VTerm::Sequence VTerm::escape_sequences[] = {
+@@ -69,6 +74,9 @@ const VTerm::Sequence VTerm::escape_sequences[] = {
  
  	// ESsquare
  	{ '[', 0,	ESfunckey },
-+	{ '<' | ADDSAME(2), 0, ESprivateCSI },
++	{ ' ' | ADDSAME(15), 0, ESignoreCSI },
++	{ ':', 0, ESignoreCSI },
++	{ '<' | ADDSAME(2), 0, ESignoreCSI },
  	{ '?', &VTerm::set_q_mode,	ESkeep },
  	{ '0' | ADDSAME(9), &VTerm::param_digit,	ESkeep },
  	{ ';', &VTerm::next_param,	ESkeep },
