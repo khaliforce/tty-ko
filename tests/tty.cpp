@@ -11,10 +11,10 @@ void Shell::initWordChars(s8 *buf, u32 len) { memset(buf, 0, len); }
 
 struct Terminal : Shell {
 	std::string reply;
-	unsigned bells = 0, clears = 0, palette = 0;
+	unsigned bells = 0, sets = 0, clears = 0, palette = 0;
 	void request(RequestType type, u32 value) override {
 		if (type == Bell) ++bells;
-		if (type == PaletteSet) palette = value;
+		if (type == PaletteSet) { ++sets; palette = value; }
 		if (type == PaletteClear) ++clears;
 	}
 	Terminal() { VTerm::resize(160, 30); }
@@ -24,24 +24,50 @@ struct Terminal : Shell {
 	void sendBack(const s8 *s) override { reply += s; }
 };
 
+// Compare the complete stream with every possible two-way split and
+// one byte per read. Interleaving writers changes the stream itself.
+static void checkStream(const std::string &input, const std::string &expected,
+                        const char *position, bool palette = false)
+{
+	for (size_t i = 0; i <= input.size(); ++i) {
+		Terminal t;
+		if (i == 0) {
+			for (unsigned char byte : input)
+				t.input(&byte, 1);
+		} else {
+			t.feed(input.substr(0, i).c_str());
+			if (i < input.size()) t.feed(input.substr(i).c_str());
+		}
+		t.feed("\033[6n");
+		assert(t.reply == position);
+		assert(t.bells == 0);
+		assert(t.sets == unsigned(palette) && t.clears == unsigned(palette));
+		if (palette) assert(t.palette == 0xa12bc34);
+		unsigned x = 0, y = 0;
+		for (char c : expected) {
+			if (c == '\n') { ++y; x = 0; }
+			else assert(t.charCode(x++, y) == c);
+		}
+	}
+}
+
 static void checkOsc()
 {
 	const char *sequences[] = {
 		"\033]0;title\007", "\033]2;title\033\\", "\033]11;rgb:00/00/00\234",
+		"\033];title\007", "\033]\007", "\033]\234", "\033]0;\033\\",
+		"\033]0;P1234567R\007", "\033]8;;https://example.org\033\\",
 		"\033]2;시title\007", "\033]2;\302\234text\033\\",
 		"\033]2;\360\237\234\200text\234",
 		"\033]0;bad\030", "\033]0;bad\032", "\033]0;bad\033[31m"
 	};
-	for (auto seq : sequences) {
-		std::string input = std::string("A") + seq + "B";
-		for (size_t i = 1; i < input.size(); ++i) {
-			Terminal t;
-			t.feed(input.substr(0, i).c_str());
-			t.feed(input.substr(i).c_str());
-			assert(t.charCode(0, 0) == 'A' && t.charCode(1, 0) == 'B');
-			assert(t.bells == 0);
-		}
-	}
+	for (auto seq : sequences)
+		checkStream(std::string("A") + seq + "B", "AB", "\033[1;3R");
+	checkStream("A\033]Pa12bC34\033]0;x\007\033]RB", "AB", "\033[1;3R", true);
+	checkStream("A\033]0;bad\r\nB", "A\nB", "\033[2;2R");
+	// A cursor command before the final backslash interrupts the OSC.
+	checkStream("A\033]2;hi\033\033[2;1H\\B", "A\n\\B", "\033[2;3R");
+	checkStream("A\033]2;hi\033\\\033[2;1HB", "A\nB", "\033[2;2R");
 	Terminal t;
 	t.feed("A\033]0;bad");
 	t.feed(std::string(65536, 'x').c_str());
@@ -51,8 +77,6 @@ static void checkOsc()
 	assert(t.charCode(1, 2) == 'C');
 	t.feed("\033]0;bad\rD");
 	assert(t.charCode(0, 2) == 'D');
-	t.feed("\033]Pa12bC34\033]R");
-	assert(t.palette == 0xa12bc34 && t.clears == 1);
 }
 
 int main()
