@@ -4,7 +4,7 @@ set -euo pipefail
 prefix=$1
 commit=$2
 meson setup build --prefix="$prefix" --libdir=lib --auto-features=disabled \
-  -Demacs=enabled -Dfep=enabled -Dlibedit=enabled -Dtests=disabled -Dc_link_args="-Wl,-rpath,$prefix/lib"
+  -Demacs=enabled -Dfep=enabled -Dlibvterm=enabled -Dlibedit=enabled -Dtests=disabled -Dc_link_args="-Wl,-rpath,$prefix/lib"
 meson compile -C build -j4
 meson install -C build
 echo "$commit" > "$prefix/BUILD_COMMIT"

@@ -1,4 +1,4 @@
-"""Check SGR and X10 mouse reports during Hangul composition in a PTY."""
+"""Check preedit background restoration and mouse reports in a Hangul PTY."""
 
 import fcntl
 import os
@@ -15,7 +15,7 @@ CHILD = """
 import os, sys, tty
 tty.setraw(0)
 with open(sys.argv[1], 'ab', buffering=0) as output:
-    print('READY', flush=True)
+    print('READY\\033[2J\\033[H\\033[48;2;32;34;36m   \\033[0m\\033[H', end='', flush=True)
     while True:
         data = os.read(0, 4096)
         if not data:
@@ -70,6 +70,19 @@ def check(binary, tmp):
     try:
         pump(5, ready=True)
         assert b'READY' in display, display[-200:]
+        # 조합을 취소하면 한글이 차지했던 두 칸에 원래 배경색을 복원한다.
+        pump(0.1)
+        send(b'\0')
+        for keys, syllable in ((b'r', 'ㄱ'), (b'k', 'ㅏ'), (b'rk', '가'), (b'gks', '한')):
+            start = len(display)
+            send(keys)
+            assert syllable.encode() in display[start:], display[start:]
+            start = len(display)
+            for _ in keys:
+                send(b'\x7f')
+            assert b'48;2;32;34;36m  ' in display[start:], display[start:]
+            expect(b'')
+        send(b'\0')
         move = b'\033[<35;89;17M'
         wheel = b'\033[<65;144;30M'
         click = b'\033[<0;7;1M\033[<0;7;1m'

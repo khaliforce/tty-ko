@@ -1,4 +1,4 @@
 ca-certificates git build-essential autoconf automake pkg-config patch
 libfontconfig-dev libfreetype-dev libgpm-dev
-meson ninja-build gettext ruby librsvg2-bin libncurses-dev libedit-dev python3
+meson ninja-build gettext ruby librsvg2-bin libncurses-dev libvterm-dev libedit-dev python3
 fbterm gpm fonts-noto-cjk fontconfig libcap2-bin ncurses-bin btop
