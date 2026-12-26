@@ -1,15 +1,17 @@
-# tty-ko
+# tty-ko — Korean input, True Color and mouse support on Linux consoles
 
-[한국어 사용법](README.ko.md)
+[한국어](README.ko.md) · [FbTerm fork](https://github.com/khaliforce/fbterm)
 
-Rebuild a Korean text console on Debian 13 (amd64). FbTerm draws Hangul on
-the Linux framebuffer. uim-fep runs Byeoru with a last-line status display.
-The personal patches add RGB and indexed colors, consume OSC strings, and
-preserve mouse events while composing Hangul. btop uses its Default theme with Braille graphs.
+Run `tty-ko` on a Debian 13 virtual console to read Korean filenames and type Hangul without starting a desktop. It pairs patched FbTerm with uim-fep 2.0.2 and Byeoru. Type `exit` to return to your original shell.
 
-Run `tty-ko` from a local Linux virtual console after logging in. Use `exit`
-to return to the original shell. Each console starts with its normal shell.
-For example, you can run `tty-ko` on tty1 and `tty-open` on tty3.
+## What improves
+
+- **Hangul input** — Toggle with Hangul, Right Alt, Ctrl+Space or Shift+Space. Check the current mode on the last line. Cancelling an unfinished syllable restores the background beneath it.
+- **Mouse input during composition** — Click, drag and scroll in mouse-aware applications without inserting mouse reports into the text you are typing.
+- **Display** — Use bright ANSI colors, 256 colors and 24-bit RGB. The FbTerm patches handle OSC color queries, prevent stray control characters in Herdr and Codex and fix stale frames on Intel i915 consoles.
+- **Fonts and monitoring** — Read Korean text in Noto Sans Mono CJK KR. The installer configures btop with its Default theme and Braille graphs.
+- **Independent consoles** — Start manually on tty1 and keep tty3 available for a plain shell or [tty-open](https://github.com/khaliforce/tty-gui). New installations leave login startup files alone.
+- **Recovery** — The installer checks pinned sources, builds and tests the patches, and backs up your settings before activation. Use `./uninstall.sh` to restore the previous configuration.
 
 ## Install
 
@@ -22,16 +24,14 @@ the scripts before granting sudo access.
 ~~~sh
 sudo apt-get update
 sudo apt-get install git ca-certificates
-git clone git@github.com:khaliforce/tty-ko.git
+git clone https://github.com/khaliforce/tty-ko.git
 cd tty-ko
 ./install.sh
 ./check.sh
 ~~~
 
-The private clone requires GitHub access. With an authenticated GitHub CLI
-you can use `gh repo clone khaliforce/tty-ko`. A local copy of this repo
-also works. The two source bases and nested submodules are fetched over
-HTTPS. No previous fbterm or uim checkout is needed.
+The installer fetches both source trees and their submodules over HTTPS.
+No previous fbterm or uim checkout is needed.
 
 The installer installs the packages in `packages.txt` and adds
 `packages-x86.txt` on amd64/i386. It compiles both programs as the login
