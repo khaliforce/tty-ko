@@ -21,7 +21,7 @@ test "$(git write-tree)" = "$FB_TREE"
 while read -r p; do patch -p1 --fuzz=0 < "debian/patches/$p"; done < debian/patches/series
 autoreconf -fi
 ./configure --enable-gpm
-make -j4
+make -j"$(nproc)"
 make check
 c++ -fno-rtti -Isrc/lib "$root/tests/tty.cpp" src/lib/libshell.a -lutil -o "$work/tty-test"
 "$work/tty-test"

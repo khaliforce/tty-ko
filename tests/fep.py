@@ -61,6 +61,12 @@ def check(binary, tmp):
         os.write(fd, data)
         pump(delay)
 
+    def expect_display(data, start):
+        deadline = time.monotonic() + 5
+        while data not in display[start:] and time.monotonic() < deadline:
+            pump(0.02)
+        assert data in display[start:], display[start:]
+
     def expect(data):
         deadline = time.monotonic() + 1
         while len(output.read_bytes()) < len(data) and time.monotonic() < deadline:
@@ -68,7 +74,7 @@ def check(binary, tmp):
         assert output.read_bytes() == data, (data, output.read_bytes())
 
     try:
-        pump(5, ready=True)
+        pump(60, ready=True)
         assert b'READY' in display, display[-200:]
         # 조합을 취소하면 한글이 차지했던 두 칸에 원래 배경색을 복원한다.
         pump(0.1)
@@ -76,11 +82,11 @@ def check(binary, tmp):
         for keys, syllable in ((b'r', 'ㄱ'), (b'k', 'ㅏ'), (b'rk', '가'), (b'gks', '한')):
             start = len(display)
             send(keys)
-            assert syllable.encode() in display[start:], display[start:]
+            expect_display(syllable.encode(), start)
             start = len(display)
             for _ in keys:
                 send(b'\x7f')
-            assert b'48;2;32;34;36m  ' in display[start:], display[start:]
+            expect_display(b'48;2;32;34;36m  ', start)
             expect(b'')
         send(b'\0')
         move = b'\033[<35;89;17M'

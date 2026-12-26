@@ -16,7 +16,9 @@ Debian 13 가상 콘솔에서 `tty-ko`를 실행하면 데스크톱을 시작하
 
 ## 설치
 
-Debian 13 amd64에서 UTF-8 로캘, Bash, sudo 권한과 네트워크 연결이 필요합니다.
+FbTerm과 uim을 빌드할 때마다 `nproc`로 현재 프로세스가 사용할 수 있는 CPU 수를 확인해 병렬 작업 수로 사용합니다. Debian 13 amd64와 Armbian riscv64(MangoPi MQ Pro)에서 빌드와 가상 터미널 검사를 통과했습니다. MQ Pro의 실제 화면 출력은 아직 확인하지 못했습니다. `/tmp` 공간이 작으면 `TMPDIR=/var/tmp ./install.sh`를 실행하세요.
+
+설치에는 UTF-8 로캘, Bash, sudo 권한과 네트워크 연결이 필요합니다.
 설치 전에 btop을 닫고 다른 콘솔에서 로그인할 수 있는지 확인하세요.
 설치 스크립트는 일반 사용자로 실행합니다.
 

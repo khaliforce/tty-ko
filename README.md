@@ -16,6 +16,8 @@ Run `tty-ko` on a Debian 13 virtual console to read Korean filenames and type Ha
 
 ## Install
 
+The FbTerm and uim builds each use `nproc` to select the number of parallel jobs available to the process. Both builds and the PTY checks passed on Debian 13 amd64 and Armbian riscv64 (MangoPi MQ Pro). Physical console output on the MQ Pro still needs a connected display. If space in `/tmp` is limited, run `TMPDIR=/var/tmp ./install.sh`.
+
 Use a regular Bash login with sudo, a UTF-8 locale, network access and a
 working Linux framebuffer. Keep a second login available for recovery.
 Close btop first so it cannot save its previous settings over the new ones.
@@ -139,7 +141,7 @@ container with an unusually high default limit can start the child promptly.
 
 | Program | Pinned base | Personal source |
 | --- | --- | --- |
-| fbterm 1.7-5 | [Debian 09d702f](https://salsa.debian.org/debian/fbterm/-/commit/09d702fac9310d6035948eeb4a660987633988f6) | [797b02cb](https://github.com/khaliforce/fbterm/commit/797b02cb3360d6bd7bf24709ff0e9716488ee4a2) on `feat/tty-korean-color-mouse` |
+| fbterm 1.7-5 | [Debian 09d702f](https://salsa.debian.org/debian/fbterm/-/commit/09d702fac9310d6035948eeb4a660987633988f6) | [3531d592](https://github.com/khaliforce/fbterm/commit/3531d5929410dcd0f822fa6355a6b2271bb31b7f) on `feat/tty-korean-color-mouse` |
 | uim 2.0.2 | `83323ea5` | [b6a8999f](https://github.com/khaliforce/uim/commit/b6a8999fac16336b9e63240c7933a5e30bcc2ea9) on `fix/fep-mouse-reports` |
 
 `versions` and `patches/` pin the source independently of branch movement.

@@ -20,7 +20,7 @@ for key in kf{1..12} kcuu1 kcud1 kcub1 kcuf1; do
 done
 fc-match 'Noto Sans Mono CJK KR'
 for term in linux fbterm; do
-    (ulimit -Sn 1024; timeout 30 python3 tests/fep.py "$dir/current/uim/bin/uim-fep" "$term")
+    (ulimit -Sn 1024; timeout 120 python3 tests/fep.py "$dir/current/uim/bin/uim-fep" "$term")
 done
 test -x "$HOME/.local/bin/tty-ko"
 cmp config/tty-ko "$HOME/.local/bin/tty-ko"
