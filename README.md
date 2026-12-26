@@ -130,10 +130,16 @@ automatically port the personal patches to new source code.
 
 ## Repeat the clean-room test
 
-Run `./tests/debian13.sh` on a Docker host with internet access. It mounts
-this checkout read-only, creates a disposable account inside Debian 13,
-installs from scratch, verifies the software and checks that rollback
-restores the original profile and manual launcher after a legacy upgrade. It does not pass host devices to Docker.
+Run `./tests/debian13.sh` on a Docker host with internet access. The script
+builds the local image `tty-ko-test:debian13` from
+[`tests/Dockerfile.debian13`](tests/Dockerfile.debian13). It checks for a
+newer Debian 13 base and reuses cached layers when possible.
+
+Each run mounts the checkout read-only in a fresh container. The test
+installs tty-ko as the test user, checks the software, then verifies
+reinstallation and rollback, including the old login configuration.
+Docker removes the container on exit and keeps the named image for reuse.
+Normal tty-ko sessions do not use Docker.
 The 1024 soft file descriptor limit applies only to the PTY test, so a
 container with an unusually high default limit can start the child promptly.
 

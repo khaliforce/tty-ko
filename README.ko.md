@@ -77,3 +77,14 @@ terminfo 항목을 찾지 못하면 `TERM=linux`로 돌아가고 `COLORTERM`은 
 백업은 `~/.local/state/tty-ko/`에 남으며 패키지, 그룹, 로캘과 빌드 디렉터리는 유지됩니다.
 
 빌드 절차와 패치 출처는 [영문 문서](README.md#source-provenance)를 참고하세요.
+
+## Debian 13 설치 테스트
+
+인터넷에 연결된 Docker 호스트에서 `./tests/debian13.sh`를 실행하세요.
+스크립트가 [테스트용 Dockerfile](tests/Dockerfile.debian13)로 로컬 이미지
+`tty-ko-test:debian13`을 만듭니다. Debian 13 기본 이미지의 갱신 여부를 확인하고
+가능한 경우 기존 빌드 캐시를 사용합니다.
+
+매번 새 컨테이너에 저장소를 읽기 전용으로 연결한 뒤 테스트 계정으로 신규 설치,
+기능 검사, 재설치, 이전 로그인 설정 복원을 검증합니다. 종료하면 컨테이너는
+자동으로 삭제되고 전용 이미지는 남습니다. 평소 `tty-ko` 실행에는 Docker가 필요 없습니다.

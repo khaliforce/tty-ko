@@ -1,12 +1,9 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-docker run --rm -v "$PWD:/repo:ro" debian:13 bash -ec '
-    apt-get update -qq
-    apt-get install --no-install-recommends -y sudo
-    useradd -m tester
-    echo "tester ALL=(ALL:ALL) NOPASSWD:ALL" >/etc/sudoers.d/tester
-    cd /repo
+image=tty-ko-test:debian13
+docker build --pull -t "$image" - < tests/Dockerfile.debian13
+docker run --rm -v "$PWD:/repo:ro" "$image" bash -ec '
     cp /home/tester/.profile /tmp/profile.before
     sudo -Hu tester ./install.sh
     cmp /tmp/profile.before /home/tester/.profile
