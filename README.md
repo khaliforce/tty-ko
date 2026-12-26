@@ -1,11 +1,17 @@
 # tty-ko
 
+[한국어 사용법](README.ko.md)
+
 Rebuild a Korean text console on Debian 13 (amd64). FbTerm draws Hangul on
 the Linux framebuffer. uim-fep runs Byeoru with a last-line status display.
 The personal patches add RGB and indexed colors, consume OSC strings, and
 preserve mouse events while composing Hangul. btop uses its Default theme with Braille graphs.
 
-## Restore after a reinstall
+Run `tty-ko` from a local Linux virtual console after logging in. Use `exit`
+to return to the original shell. Each console starts with its normal shell.
+For example, you can run `tty-ko` on tty1 and `tty-open` on tty3.
+
+## Install
 
 Use a regular Bash login with sudo, a UTF-8 locale, network access and a
 working Linux framebuffer. Keep a second login available for recovery.
@@ -43,18 +49,15 @@ leaves the last successful candidate selected.
 2. Check `ls -l /dev/fb0` and `id`. If the device belongs to the video
    group and your account needs access, use `sudo usermod -aG video "$USER"`
    and start a fresh login. Membership gives access to graphics devices.
-   Without a framebuffer, the hook leaves the normal shell active.
+   The launcher needs read and write access to the framebuffer.
 3. For mouse support, check `systemctl status gpm` and `/dev/gpmctl`.
    The reference machine used `device=/dev/input/mice`, `type=exps2` and
    `repeat_type=none` in `/etc/gpm.conf`. Use `sudo dpkg-reconfigure gpm`
    if needed and restart the service. Device settings are host-specific.
-4. If Bash reads `~/.bash_profile` or `~/.bash_login`, ensure it sources
-   `~/.profile` once. The installer edits only `~/.profile`. SSH, GUI
-   shells, nested sessions and noninteractive shells skip auto-start.
-5. Log into another local virtual console. For a manual trial, run
-   `~/.config/tty-ko/launch` from a plain Linux VT with `TERM=linux`.
-   Avoid launching from inside fbterm. Confirm the custom executable with
-   `cat ~/.config/tty-ko/program` and `ps -u "$USER" -o tty,args`.
+4. Run `tty-ko` on a plain Linux virtual console. If it is not on PATH,
+   run `~/.local/bin/tty-ko`. SSH and nested terminal sessions are rejected.
+5. Check the patched executable path with `cat ~/.config/tty-ko/program`.
+   Run `exit` to leave the session. Other consoles are independent.
 
 ## Acceptance checks
 
@@ -87,31 +90,32 @@ btop
 | `~/.config/tty-ko/` | Launchers, current build link, package version, binary path and Byeoru keys |
 | `~/.fbtermrc` | Noto Sans Mono CJK KR, size 20, width 10, 1000 history lines |
 | `~/.config/btop/` | btop.conf and the optional themes/TTY-Night.theme |
-| `~/.profile` | Guarded login hook. A known legacy hook is migrated by content hash |
+| `~/.local/bin/tty-ko` | Manual launcher for the current user |
 | `~/.local/state/tty-ko/` | Private snapshots for rollback |
 
 The existing Debian fbterm package supplies terminfo and a fallback.
 If its version changes or the custom copy disappears, the launcher
 warns and uses `/usr/bin/fbterm`. If uim-fep fails, the start script opens
-interactive Bash. Existing standalone installations in
-`~/.local/opt/uim-2.0.2` and `/usr/local/libexec/fbterm-kforce` stay separate.
+interactive Bash. Earlier standalone binaries remain separate.
 Runtime sockets, previous backups and unrelated shell settings are excluded.
 
 ## Recovery and upgrades
 
-From another login run `touch ~/.disable-fbterm` to bypass automatic
-startup. Remove that file with `rm ~/.disable-fbterm` when ready.
+A fresh installation leaves `~/.profile` unchanged. Upgrades remove the
+recognized login block from earlier versions and back up the previous
+configuration, including any existing launcher. No startup flag is needed.
+
 Run `./uninstall.sh` once per activation to restore the previous managed
 files and remove the corresponding privileged binary. It saves outgoing
 files in `removed-*` first. Review any edits made since activation,
-especially `.profile`. Packages, groups, locales, build folders and
+especially the profile on legacy upgrades. Packages, groups, locales, build folders and
 snapshots remain. Do not move the compiled uim prefix or remove builds
 still referenced by a snapshot. Rebuild after a home directory change.
 
-Before upgrading Debian, disable auto-start and keep the prior repository
+Before upgrading Debian, keep the prior repository
 revision. On the new release check package names, framebuffer access, gpm
 and terminfo. Run the three separate steps above, then `./check.sh` and
-the VT checks. Re-enable auto-start after a successful manual trial.
+the VT checks.
 Debian 14 has not been validated. A new Debian package version does not
 automatically port the personal patches to new source code.
 
@@ -120,7 +124,7 @@ automatically port the personal patches to new source code.
 Run `./tests/debian13.sh` on a Docker host with internet access. It mounts
 this checkout read-only, creates a disposable account inside Debian 13,
 installs from scratch, verifies the software and checks that rollback
-restores the original profile. It does not pass host devices to Docker.
+restores the original profile and manual launcher after a legacy upgrade. It does not pass host devices to Docker.
 The 1024 soft file descriptor limit applies only to the PTY test, so a
 container with an unusually high default limit can start the child promptly.
 
@@ -128,8 +132,8 @@ container with an unusually high default limit can start the child promptly.
 
 | Program | Pinned base | Personal source |
 | --- | --- | --- |
-| fbterm 1.7-5 | [Debian 09d702f](https://salsa.debian.org/debian/fbterm/-/commit/09d702fac9310d6035948eeb4a660987633988f6) | [3cf5bc7](https://github.com/khaliforce/fbterm/commit/3cf5bc75cd13d6d442b521b8e6f0b407de1c73d9) on `feat/tty-korean-color-mouse` |
-| uim 2.0.2 | `83323ea5` | [a4b3ea13](https://github.com/khaliforce/uim/commit/a4b3ea13cd684366071615af22512705982743b4) on `fix/fep-mouse-reports` |
+| fbterm 1.7-5 | [Debian 09d702f](https://salsa.debian.org/debian/fbterm/-/commit/09d702fac9310d6035948eeb4a660987633988f6) | [e7af2397](https://github.com/khaliforce/fbterm/commit/e7af239745247caf1112913c405980158a787d5c) on `feat/tty-korean-color-mouse` |
+| uim 2.0.2 | `83323ea5` | [b6a8999f](https://github.com/khaliforce/uim/commit/b6a8999fac16336b9e63240c7933a5e30bcc2ea9) on `fix/fep-mouse-reports` |
 
 `versions` and `patches/` pin the source independently of branch movement.
 The build verifies the patched fbterm src tree, applies the Debian series,

@@ -13,8 +13,10 @@ cmp "$dir/current/fbterm" "$program"
 infocmp fbterm >/dev/null
 fc-match 'Noto Sans Mono CJK KR'
 (ulimit -Sn 1024; timeout 30 python3 tests/fep.py "$dir/current/uim/bin/uim-fep")
+test -x "$HOME/.local/bin/tty-ko"
+cmp config/tty-ko "$HOME/.local/bin/tty-ko"
 echo 'Software checks passed.'
 [ -r /dev/fb0 ] && [ -w /dev/fb0 ] || echo 'Warning: /dev/fb0 missing or inaccessible.'
 [ -S /dev/gpmctl ] || echo 'Warning: gpm socket missing.'
-[ ! -e "$HOME/.disable-fbterm" ] || echo 'Warning: login disabled.'
+echo 'Run tty-ko manually from a local console.'
 case $(locale charmap) in UTF-8) ;; *) echo 'Warning: use a UTF-8 locale.';; esac

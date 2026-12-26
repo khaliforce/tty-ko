@@ -1,5 +1,13 @@
 #!/bin/sh
 set -eu
+case "$(tty)" in
+    /dev/tty[1-9]|/dev/tty[1-9][0-9]) ;;
+    *) echo 'Run tty-ko from a plain Linux virtual console.' >&2; exit 1 ;;
+esac
+if [ ! -t 1 ] || [ ! -r /dev/fb0 ] || [ ! -w /dev/fb0 ]; then
+    echo 'Check terminal output and read/write access to /dev/fb0.' >&2
+    exit 1
+fi
 dir=$HOME/.config/tty-ko
 program=/usr/bin/fbterm
 custom=$(cat "$dir/program")
