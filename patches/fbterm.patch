@@ -1,3 +1,128 @@
+diff --git a/debian/patches/01_add_terminfo_path b/debian/patches/01_add_terminfo_path
+index 8f186f8..f433193 100644
+--- a/debian/patches/01_add_terminfo_path
++++ b/debian/patches/01_add_terminfo_path
+@@ -10,8 +10,8 @@ index b023297..2c5ba34 100644
+  EXTRA_DIST = fbterm
+  
+  install-data-local:
+--	tic fbterm
+-+	TERMINFO=$(DESTDIR)/usr/share/terminfo tic fbterm
++-	tic -x fbterm
+++	TERMINFO=$(DESTDIR)/usr/share/terminfo tic -x fbterm
+ diff --git a/terminfo/Makefile.in b/terminfo/Makefile.in
+ index 92cfbd9..ae09eb7 100644
+ --- a/terminfo/Makefile.in
+@@ -20,8 +20,8 @@ index 92cfbd9..ae09eb7 100644
+  
+  
+  install-data-local:
+--	tic fbterm
+-+	TERMINFO=$(DESTDIR)/usr/share/terminfo tic fbterm
++-	tic -x fbterm
+++	TERMINFO=$(DESTDIR)/usr/share/terminfo tic -x fbterm
+  
+  # Tell versions [3.59,3.63) of GNU make to not export all variables.
+  # Otherwise a system limit (for SysV at least) may be exceeded.
+diff --git a/doc/fbterm.1.in b/doc/fbterm.1.in
+index 1885fa6..cc77636 100644
+--- a/doc/fbterm.1.in
++++ b/doc/fbterm.1.in
+@@ -58,6 +58,14 @@ specify additional text encodings
+ \fB-a, --ambiguous-wide
+ treat ambiguous width characters as wide
+ .TP
++\fB\-\-hangul\-ctrl\-space\fR, \fB\-\-right\-alt\-ctrl\-space\fR
++Send Ctrl+Space (NUL) for the selected keys while the console is active.
++Enable either or both for an external input method such as uim-fep.
++With either option enabled, FbTerm leaves the other console bindings in place
++instead of installing its built-in keyboard shortcuts.
++Right Alt may otherwise be used as AltGr. Both options default to off.
++In ~/.fbtermrc use hangul\-ctrl\-space=yes or right\-alt\-ctrl\-space=yes.
++.TP
+ \fB-r, --screen-rotate=\fR\fInum\fR
+ specify the orientation of screen display
+ .TP
+@@ -78,6 +86,15 @@ display available VESA video modes
+ 
+ .TP
+ see comments in \fI$HOME/.fbtermrc\fR for details of these options.
++.TP
++.B \-\-hangul\-ctrl\-space
++Map the Hangul key to Ctrl+Space. Disabled by default.
++.TP
++.B \-\-right\-alt\-ctrl\-space
++Map Right Alt to Ctrl+Space. Leave disabled if you use AltGr.
++The corresponding configuration keys are hangul-ctrl-space and
++right-alt-ctrl-space. Set either to yes in ~/.fbtermrc to enable it.
++An external input method handles composition.
+ .SH "SHORTCUT SUMMARY"
+ keyboard:
+   CTRL_ALT_E:    exit from FbTerm
+@@ -161,20 +178,33 @@ put a image to frame buffer device with a image viewer. A wrapper script using f
+ Attention: 1) do not enable background image on frame buffer device with 8bpp depth, because FbTerm changes color map
+ table for correct text rendering; 2) if the screen shot is different from the original image, try to use a fast scrolling
+ disabled frame buffer device.
+-.SH "256 COLOR EXTENSION"
+-FbTerm supports xterm's 256 color mode extension. The first 16 colors are the default terminal colors. Additionally, there's
+-a 6x6x6 color cube, and 24 grayscale tones. But xterm's 256 color escape sequences conflict with the linux sequences implemented by FbTerm,
+-so private escape sequences were introduced to support this feature:
+-\fB
+-.br
+-
+-    ESC [ 1 ; n }                   set foreground color to n (0 - 255)
+-    ESC [ 2 ; n }                   set background color to n (0 - 255)
+-    ESC [ 3 ; n ; r ; g ; b }       set color n to (r, g, b) ,  n, r, g, b all in (0 - 255)
+-\fR
+-
+-A new terminfo database entry named "fbterm" was added to use these private sequences, all program based on terminfo should work with it.
+-By default, FbTerm sets environment variable "TERM" to value "linux", user need run "TERM=fbterm /path/to/program" to enable 256 color mode.
++.SH "TERMINAL AND COLOR SUPPORT"
++Child shells use TERM=fbterm when the fbterm entry is available.
++If it is missing or FBTERM_TERM=linux is set, FbTerm uses TERM=linux
++and clears COLORTERM. The outer console environment remains unchanged.
++On framebuffers of at least 24 bits per pixel, fbterm mode also exports
++COLORTERM=truecolor. Actual colors depend on the display hardware.
++.PP
++The bundled terminfo entry preserves Linux function keys and advertises
++256 indexed colors. Compile it with
++.B tic \-x \-o "$HOME/.terminfo" terminfo/fbterm
++from the source tree. Use TERM=linux for applications on remote hosts
++that lack this entry.
++.PP
++FbTerm accepts bright ANSI colors and standard SGR sequences.
++Use 38 for foreground and 48 for background.
++.nf
++    ESC [ 38 ; 5 ; n m          indexed foreground, n from 0 to 255
++    ESC [ 48 ; 2 ; r ; g ; b m  RGB background, components from 0 to 255
++    ESC [ 39 ; 49 m             restore default colors
++.fi
++The original private color sequences and bare Linux SGR 38 remain available.
++Supported OSC color queries receive replies. Unsupported control strings
++are consumed without displaying their contents.
++.SH "MOUSE REPORTING"
++With GPM running, applications can request button events (1000),
++drag tracking (1002), all motion (1003) and SGR coordinates (1006).
++Legacy mouse reporting remains available.
+ .SH "INPUT METHOD"
+ Instead of adding input method directly in FbTerm, a client-server based input method framework is designed to do
+ this work. FbTerm acts as a client, standalone IM program as a server, and they run in separated processes.
+@@ -183,12 +213,9 @@ As a normal IM user, you should install a IM program written for FbTerm, and spe
+ CTRL_SPACE is the shortcut to activate/deactivate input method. And CTRL_ALT_K may be used to kill the IM program when it has freezed. 
+ 
+ .SH "SECURITY NOTES"
+-FbTerm tries to change linux kernel key map table to setup shortcuts, which requires \fISYS_TTY_CONFIG\fR capability since kernel
+-version 2.6.15. It means FbTerm should be a setuid 0 program to allow non-root users to use shortcuts. FbTerm only
+-switches to root privilege temporarily when changing key map table, we believe it's pretty much free from security problems.
+-If you really don't like this and have a linux kernel with file system capabilities enabled, which allow user to give
+-binaries a subset of root's powers without using setuid 0 (official kernel 2.6.27 includes it), you can run command
+-"\fBsudo setcap 'cap_sys_tty_config+ep' /path/to/fbterm\fR".
++Changing console key mappings requires CAP_SYS_TTY_CONFIG.
++Grant this capability only to a trusted, root-owned executable
++with restricted execute permissions. Do not install FbTerm setuid root.
+ 
+ FbTerm redirects /dev/tty0 output to the pseudo terminal of current sub-window. In linux before version 2.6.10, anybody can do this
+ as long as the output was not redirected yet; since version 2.6.10, only root or a process with the \fICAP_SYS_ADMIN\fR capability may do this.
 diff --git a/src/Makefile.am b/src/Makefile.am
 index 040fbdd..ccbeed2 100644
 --- a/src/Makefile.am
@@ -174,10 +299,19 @@ index df7536d..d8b8ea2 100644
  	virtual void setupPalette(bool restore);
  	virtual const s8 *drvId();
 diff --git a/src/fbshell.cpp b/src/fbshell.cpp
-index bce28c7..be02c86 100644
+index bce28c7..c0c4520 100644
 --- a/src/fbshell.cpp
 +++ b/src/fbshell.cpp
-@@ -440,7 +440,7 @@ void FbShell::updateCursor()
+@@ -24,6 +24,8 @@
+ #include <string.h>
+ #include <signal.h>
+ #include <termios.h>
++#include <errno.h>
++#include <sys/wait.h>
+ #include <fcntl.h>
+ #include <sys/time.h>
+ #include <sys/ioctl.h>
+@@ -440,7 +442,7 @@ void FbShell::updateCursor()
  
  		CharAttr attr = mCursor.attr;
  		if (mCursor.showed) {
@@ -186,7 +320,7 @@ index bce28c7..be02c86 100644
  			attr.fcolor = attr.bcolor;
  			attr.bcolor = temp;
  		}
-@@ -507,6 +507,12 @@ void FbShell::modeChanged(ModeType type)
+@@ -507,6 +509,12 @@ void FbShell::modeChanged(ModeType type)
  	}
  }
  
@@ -199,7 +333,48 @@ index bce28c7..be02c86 100644
  void FbShell::request(RequestType type,  u32 val)
  {
  	bool active = (manager->activeShell() == this);
-@@ -696,15 +702,15 @@ void FbShell::expose(u16 x, u16 y, u16 w, u16 h)
+@@ -583,11 +591,40 @@ void FbShell::switchVt(bool enter, FbShell *peer)
+ 	}
+ }
+ 
++// A file-capability executable can miss user entries in ncurses secure mode.
++// Query after exec so the lookup sees the same database as ordinary clients.
++static bool hasFbTermEntry()
++{
++	pid_t pid = fork();
++	if (pid < 0) return false;
++	if (!pid) {
++		int fd = open("/dev/null", O_WRONLY);
++		if (fd < 0 || dup2(fd, STDOUT_FILENO) < 0 || dup2(fd, STDERR_FILENO) < 0)
++			_exit(1);
++		execl("/usr/bin/infocmp", "infocmp", "fbterm", (char *)NULL);
++		_exit(1);
++	}
++
++	int status;
++	while (waitpid(pid, &status, 0) < 0)
++		if (errno != EINTR) return false;
++	return WIFEXITED(status) && WEXITSTATUS(status) == 0;
++}
++
+ void FbShell::initShellProcess()
+ {
+ 	if (tty0_fd != -1) close(tty0_fd);
+ 	FbTerm::instance()->initChildProcess();
+ 
++	const char *overrideTerm = getenv("FBTERM_TERM");
++	bool useFbTerm = !(overrideTerm && !strcmp(overrideTerm, "linux")) &&
++	                 hasFbTermEntry();
++	setenv("TERM", useFbTerm ? "fbterm" : "linux", 1);
++	if (useFbTerm && screen->trueColor())
++		setenv("COLORTERM", "truecolor", 1);
++	else
++		unsetenv("COLORTERM");
++
+ 	if (!firstShell) return;
+ 
+ 	bool verbose = false;
+@@ -696,15 +733,15 @@ void FbShell::expose(u16 x, u16 y, u16 w, u16 h)
  
  void FbShell::adjustCharAttr(CharAttr &attr)
  {
@@ -564,10 +739,18 @@ index 0000000..5d0ff13
 +	puts("OSC tests passed");
 +}
 diff --git a/src/lib/shell.cpp b/src/lib/shell.cpp
-index 657c4a4..d7c3710 100644
+index 657c4a4..fde86c5 100644
 --- a/src/lib/shell.cpp
 +++ b/src/lib/shell.cpp
-@@ -145,46 +145,50 @@ void Shell::mouseInput(u16 x, u16 y, s32 type, s32 buttons)
+@@ -79,7 +79,6 @@ void Shell::createShellProcess(s8 **command)
+ 
+ 	case 0:  // child process
+ 		initShellProcess();
+-		setenv("TERM", "linux", 1);
+ 
+ 		if (command) {
+ 			execvp(command[0], command);
+@@ -145,46 +144,50 @@ void Shell::mouseInput(u16 x, u16 y, s32 type, s32 buttons)
  	s32 modifies = buttons & ModifyButtonMask;
  	u16 rtype = mode(MouseReport);
  
@@ -1191,10 +1374,18 @@ index 4da2453..133c6a1 100644
  	if (x >= mWidth || y >= mHeight) return;
  
 diff --git a/src/screen.h b/src/screen.h
-index 136d1e2..fc6d04c 100644
+index 136d1e2..a0fe4de 100644
 --- a/src/screen.h
 +++ b/src/screen.h
-@@ -45,8 +45,8 @@ public :
+@@ -36,6 +36,7 @@ class Screen
+ {
+ 	DECLARE_INSTANCE(Screen)
+ public :
++	bool trueColor() const { return mBitsPerPixel >= 24; }
+ 	u32 width() { return mWidth; }
+ 	u32 height() { return mHeight; }
+ 	u16 cols() { return mCols; }
+@@ -45,8 +46,8 @@ public :
  	void rotateRect(u32 &x, u32 &y, u32 &w, u32 &h);
  	void rotatePoint(u32 w, u32 h, u32 &x, u32 &y);
  
@@ -1205,7 +1396,7 @@ index 136d1e2..fc6d04c 100644
  
  	bool move(u16 scol, u16 srow, u16 dcol, u16 drow, u16 w, u16 h);
  	void setPalette(const Color *palette);
-@@ -54,7 +54,8 @@ public :
+@@ -54,7 +55,8 @@ public :
  	void enableScroll(bool enable) { mScrollEnable = enable; }
  
  	void showInfo(bool verbose);
@@ -1215,7 +1406,7 @@ index 136d1e2..fc6d04c 100644
  
  protected:
  	u32 mWidth, mHeight;
-@@ -72,31 +73,33 @@ protected:
+@@ -72,31 +74,33 @@ protected:
  	const Color *mPalette;
  
  private:
@@ -1516,3 +1707,42 @@ index 61020aa..57c6d46 100644
  	virtual const s8 *drvId();
  
  	void initScrollType();
+diff --git a/terminfo/Makefile.am b/terminfo/Makefile.am
+index b023297..b1ca9b8 100644
+--- a/terminfo/Makefile.am
++++ b/terminfo/Makefile.am
+@@ -1,4 +1,4 @@
+ EXTRA_DIST = fbterm
+ 
+ install-data-local:
+-	tic fbterm
++	tic -x fbterm
+diff --git a/terminfo/Makefile.in b/terminfo/Makefile.in
+index 92cfbd9..5d66229 100644
+--- a/terminfo/Makefile.in
++++ b/terminfo/Makefile.in
+@@ -323,7 +323,7 @@ uninstall-am:
+ 
+ 
+ install-data-local:
+-	tic fbterm
++	tic -x fbterm
+ 
+ # Tell versions [3.59,3.63) of GNU make to not export all variables.
+ # Otherwise a system limit (for SysV at least) may be exceeded.
+diff --git a/terminfo/fbterm b/terminfo/fbterm
+index 30c80c7..61bf44a 100644
+--- a/terminfo/fbterm
++++ b/terminfo/fbterm
+@@ -24,7 +24,10 @@ fbterm|framebuffer based terminal emulator,
+ 	op=\E[39;49m, rc=\E8, rev=\E[7m, ri=\EM, rmacs=\E[10m,
+ 	rmam=\E[?7l, rmir=\E[4l, rmpch=\E[10m, rmso=\E[27m,
+ 	rmul=\E[24m, rs1=\Ec\E]R, sc=\E7,
+-	setab=\E[2;%p1%d}, setaf=\E[1;%p1%d},
++	setab=\E[48;5;%p1%dm, setaf=\E[38;5;%p1%dm,
++	Tc,
++	setrgbf=\E[38;2;%p1%d;%p2%d;%p3%dm,
++	setrgbb=\E[48;2;%p1%d;%p2%d;%p3%dm,
+ 	setb=\E[2;%p1%d}, setf=\E[1;%p1%d},
+ 	sgr=\E[0;10%?%p1%t;7%;%?%p2%t;4%;%?%p3%t;7%;%?%p4%t;5%;%?%p5%t;2%;%?%p6%t;1%;%?%p7%t;8%;%?%p9%t;11%;m,
+ 	sgr0=\E[0;10m, smacs=\E[11m, smam=\E[?7h, smir=\E[4h,

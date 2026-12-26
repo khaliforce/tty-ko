@@ -9,12 +9,5 @@ if [ ! -t 1 ] || [ ! -r /dev/fb0 ] || [ ! -w /dev/fb0 ]; then
     exit 1
 fi
 dir=$HOME/.config/tty-ko
-program=/usr/bin/fbterm
-custom=$(cat "$dir/program")
-if [ -x "$custom" ] && [ "$(dpkg-query -W -f='${Version}' fbterm)" = "$(cat "$dir/version")" ]; then
-    program=$custom
-else
-    echo 'Custom binary unavailable or fbterm package changed. Using Debian fbterm.' >&2
-fi
 export TTY_KO_ACTIVE=1
-exec "$program" -- "$dir/start"
+exec "$HOME/.local/bin/fbterm" -- "$dir/start"

@@ -34,7 +34,7 @@ def check(binary, tmp):
     if not pid:
         for name in ('UIM_FEP_PID', 'LIBUIM_VANILLA', 'STY', 'WINDOW'):
             os.environ.pop(name, None)
-        os.environ.update(TERM='linux', LC_ALL='C.UTF-8', LIBUIM_USER_SCM_FILE=str(keys))
+        os.environ.update(TERM=sys.argv[2] if len(sys.argv) > 2 else 'linux', LC_ALL='C.UTF-8', LIBUIM_USER_SCM_FILE=str(keys))
         fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack('HHHH', 30, 160, 0, 0))
         os.execl(binary, binary, '-u', 'byeoru', '-e', sys.executable, '-c',
                  CHILD, str(output))

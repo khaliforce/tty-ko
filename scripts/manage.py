@@ -12,6 +12,11 @@ state = home / ".local/state/tty-ko"
 cfg = home / ".config/tty-ko"
 profile = home / ".profile"
 manual = home / ".local/bin/tty-ko"
+program = manual.with_name("fbterm")
+assets = {
+    home / ".terminfo/f/fbterm": "terminfo/f/fbterm",
+    home / ".local/share/man/man1/fbterm.1": "fbterm.1",
+}
 latest = state / "latest"
 files = {
     cfg / "start": "start",
@@ -38,7 +43,7 @@ def run(*args):
 
 def snapshot(dest, *, migrate=False):
     (dest / "manual-only").touch()
-    for path in paths + (legacy_files if migrate else []):
+    for path in paths + list(assets) + (legacy_files if migrate else []):
         if path.is_symlink() and path != cfg / "current":
             raise SystemExit(f"Review symlink before installing: {path}")
         if path.exists() or path.is_symlink():
@@ -51,6 +56,12 @@ def restore(dest):
     # 이전 설치본의 백업에는 수동 실행기가 없고 로그인 설정은 항상 포함된다.
     legacy = not (dest / "manual-only").exists()
     managed = [path for path in paths if not legacy or path != manual]
+    if (dest / "local-fbterm").exists():
+        managed.extend(assets)
+        if (dest / "fbterm").exists():
+            (dest / "fbterm").replace(program)
+        else:
+            program.unlink(missing_ok=True)
     if legacy or (dest / ".profile").exists():
         managed.extend(legacy_files)
     for path in reversed(managed):
@@ -85,8 +96,12 @@ def rollback():
     snapshot(save, migrate=(dest / ".profile").exists() or not (dest / "manual-only").exists())
     if dest.parent != state or not dest.name.startswith("before-"):
         raise SystemExit("Unrecognized backup path.")
-    program = f"/usr/local/libexec/fbterm-tty-ko-{os.getuid()}-{dest.name}"
-    run("sudo", "rm", "-f", "--", program)
+    if (dest / "local-fbterm").exists():
+        if program.exists():
+            program.replace(save / "fbterm")
+    else:
+        old = f"/usr/local/libexec/fbterm-tty-ko-{os.getuid()}-{dest.name}"
+        run("sudo", "rm", "-f", "--", old)
     restore(dest)
     latest.unlink()
     if (dest / "previous").is_symlink():
@@ -98,26 +113,44 @@ def install():
     text = migrated_profile()
     out = (home / ".local/opt/tty-ko/candidate").resolve(strict=True)
     run("sha256sum", "-c", out / "checksums")
-    version = subprocess.check_output(
-        ["dpkg-query", "-W", "-f=${Version}", "fbterm"], text=True)
-    if not version:
-        raise SystemExit("Install Debian fbterm first.")
+    if program.is_symlink() or (program.exists() and not program.is_file()):
+        raise SystemExit(f"Review existing path before installing: {program}")
+    for name in assets.values():
+        if not (out / name).is_file():
+            raise SystemExit("Rebuild the candidate with ./build.sh first.")
+    program.parent.mkdir(parents=True, exist_ok=True)
     state.mkdir(parents=True, exist_ok=True)
     dest = Path(tempfile.mkdtemp(prefix="before-", dir=state))
     snapshot(dest, migrate=text is not None)
     if latest.is_symlink():
         (dest / "previous").symlink_to(latest.resolve())
-    program = f"/usr/local/libexec/fbterm-tty-ko-{os.getuid()}-{dest.name}"
-    run("sudo", "install", "-D", "-o", "root", "-g", str(os.getgid()),
-        "-m", "0750", out / "fbterm", program)
     try:
-        run("sudo", "/usr/sbin/setcap", "cap_sys_tty_config=ep", program)
+        # Rename the previous inode so rollback preserves ownership and capabilities.
+        with tempfile.TemporaryDirectory(dir=program.parent) as stage:
+            helper = Path("scripts/stage-fbterm.sh").resolve()
+            with (out / "fbterm").open("rb") as source:
+                subprocess.run(["sudo", "/bin/sh", helper, str(os.getgid())],
+                               stdin=source, cwd=stage, check=True)
+            staged = Path(stage) / "fbterm"
+            run("cmp", staged, out / "fbterm")
+            (dest / "local-fbterm").touch()
+            if program.exists():
+                try:
+                    program.replace(dest / "fbterm")
+                except OSError:
+                    (dest / "local-fbterm").unlink()
+                    raise
+            staged.replace(program)
+        for path, name in assets.items():
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.unlink(missing_ok=True)
+            shutil.copyfile(out / name, path)
         for path, name in files.items():
             path.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(Path("config") / name, path)
             path.chmod(0o700 if name in ("tty-ko", "start") else 0o600)
-        (cfg / "program").write_text(program + "\n")
-        (cfg / "version").write_text(version + "\n")
+        (cfg / "program").unlink(missing_ok=True)
+        (cfg / "version").unlink(missing_ok=True)
         (cfg / "current").unlink(missing_ok=True)
         (cfg / "current").symlink_to(out)
         if text is not None:
@@ -130,7 +163,6 @@ def install():
         link.replace(latest)
     except BaseException:
         restore(dest)
-        run("sudo", "rm", "-f", "--", program)
         raise
     print("Installed. Run tty-ko from a local console. Backup:", dest)
 
